@@ -1,11 +1,22 @@
 import { Container } from '@cloudflare/containers';
+import {
+	generateRandomToken,
+	hashPassword,
+	signHmacHex,
+	signSessionToken,
+	timingSafeEqual,
+	verifyPassword,
+	verifySessionToken,
+} from './crypto-auth';
 import { initDoSchema } from './do-schema';
 import type {
 	AccountRecord,
 	AccountStatus,
+	AuthPrincipal,
 	AuthStateEntry,
 	AuthStateUpsertBatch,
 	ClientCommand,
+	PanelUserSummary,
 	PresenceInput,
 	SendMessageInput,
 	SendMessageResult,
@@ -15,11 +26,28 @@ import type {
 export interface GatewayEnv extends Env {
 	API_TOKEN?: string;
 	INTERNAL_TOKEN?: string;
+	ADMIN_PASSWORD?: string;
 }
 
 interface QrCacheEntry {
 	qr: string;
 	updatedAt: number;
+}
+
+interface WsAttachment {
+	username: string;
+	role: 'admin' | 'user';
+}
+
+const SESSION_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
+
+function extractBearerToken(request: Request): string | null {
+	const authHeader = request.headers.get('Authorization');
+	if (authHeader?.startsWith('Bearer ')) {
+		return authHeader.slice(7).trim();
+	}
+	const url = new URL(request.url);
+	return url.searchParams.get('token');
 }
 
 export class WhatsAppHub extends Container<GatewayEnv> {
@@ -45,6 +73,10 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		return this.ctx.storage.sql;
 	}
 
+	private get signingSecret(): string {
+		return this.env.INTERNAL_TOKEN ?? 'dev-internal-token';
+	}
+
 	private hasActiveAccounts(): boolean {
 		const row = this.db
 			.exec<{ cnt: number }>(
@@ -54,8 +86,86 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		return (row?.cnt ?? 0) > 0;
 	}
 
+	// RPC method for Worker media proxy authorization
+	async authorizeMediaAccess(token: string | null, accountId: string): Promise<boolean> {
+		const principal = await this.resolvePrincipalFromToken(token);
+		if (!principal) return false;
+		return this.canAccessAccount(principal, accountId);
+	}
+
+	private async resolvePrincipalFromToken(token: string | null): Promise<AuthPrincipal | null> {
+		if (!token) return null;
+
+		// 1. Master Admin API_TOKEN
+		if (this.env.API_TOKEN && timingSafeEqual(token, this.env.API_TOKEN)) {
+			return { username: 'admin', role: 'admin', displayName: 'Administrator' };
+		}
+
+		// 2. Signed Web Console Session Token (sess_...)
+		if (token.startsWith('sess_')) {
+			const payload = await verifySessionToken(token, this.signingSecret);
+			if (!payload) return null;
+			if (payload.role === 'admin' && payload.sub === 'admin') {
+				return { username: 'admin', role: 'admin', displayName: 'Administrator' };
+			}
+			const row = this.db
+				.exec<{
+					username: string;
+					display_name: string | null;
+					max_wa_accounts: number;
+					active: number;
+				}>(
+					`SELECT username, display_name, max_wa_accounts, active
+					 FROM panel_users WHERE username = ?`,
+					payload.sub
+				)
+				.toArray()[0];
+			if (!row || row.active !== 1) return null;
+			return {
+				username: row.username,
+				role: 'user',
+				displayName: row.display_name,
+				maxWaAccounts: row.max_wa_accounts,
+			};
+		}
+
+		// 3. Per-User Scoped API Key (wsa_...)
+		const userRow = this.db
+			.exec<{
+				username: string;
+				display_name: string | null;
+				max_wa_accounts: number;
+				active: number;
+			}>(
+				`SELECT username, display_name, max_wa_accounts, active
+				 FROM panel_users WHERE api_key = ?`,
+				token
+			)
+			.toArray()[0];
+		if (!userRow || userRow.active !== 1) return null;
+
+		return {
+			username: userRow.username,
+			role: 'user',
+			displayName: userRow.display_name,
+			maxWaAccounts: userRow.max_wa_accounts,
+		};
+	}
+
+	private getAccountOwner(accountId: string): string | null {
+		const row = this.db
+			.exec<{ owner_id: string }>(`SELECT owner_id FROM wa_accounts WHERE id = ?`, accountId)
+			.toArray()[0];
+		return row?.owner_id ?? null;
+	}
+
+	private canAccessAccount(principal: AuthPrincipal, accountId: string): boolean {
+		if (principal.role === 'admin') return true;
+		const owner = this.getAccountOwner(accountId);
+		return owner === principal.username;
+	}
+
 	override async onStart(): Promise<void> {
-		// Restore all accounts that are not explicitly logged out
 		const accounts = this.db
 			.exec<{ id: string }>(
 				`SELECT id FROM wa_accounts WHERE status != 'logged_out'`
@@ -79,7 +189,6 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			}
 		}
 
-		// Attempt to drain queued outbox messages
 		await this.drainOutbox();
 	}
 
@@ -105,44 +214,101 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		const path = url.pathname;
 		const method = request.method;
 
-		// 1. Public WebSocket endpoint for Apps / Agents
+		// 1. Internal bridge endpoints (already authenticated by Worker via INTERNAL_TOKEN)
+		if (path.startsWith('/internal/')) {
+			if (path === '/internal/keepalive' && method === 'POST') {
+				return this.handleKeepAlive();
+			}
+
+			const authMatch = path.match(/^\/internal\/auth\/([^/]+)$/);
+			if (authMatch) {
+				const accountId = decodeURIComponent(authMatch[1]);
+				if (method === 'GET') return this.handleGetAuthState(accountId);
+				if (method === 'POST') return this.handleUpsertAuthState(accountId, request);
+				if (method === 'DELETE') return this.handleDeleteAuthState(accountId);
+			}
+
+			if (path === '/internal/events' && method === 'POST') {
+				return this.handleContainerEvent(request);
+			}
+
+			return Response.json({ error: 'Not Found' }, { status: 404 });
+		}
+
+		// 2. Public Console Login endpoint
+		if (path === '/auth/login' && method === 'POST') {
+			return this.handleLogin(request);
+		}
+
+		// 3. Authenticate all remaining HTTP & WebSocket endpoints
+		const token = extractBearerToken(request);
+		const principal = await this.resolvePrincipalFromToken(token);
+		if (!principal) {
+			return Response.json({ error: 'Unauthorized' }, { status: 401 });
+		}
+
+		// 4. WebSocket upgrade (scoped to principal)
 		if (path === '/ws' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
-			return this.handleWebSocketUpgrade(url);
+			return this.handleWebSocketUpgrade(url, principal);
 		}
 
-		// 2. Internal bridge endpoints (called by the Container or Cron)
-		if (path === '/internal/keepalive' && method === 'POST') {
-			return this.handleKeepAlive();
+		// 5. Current user profile & self-service endpoints
+		if (path === '/auth/me' && method === 'GET') {
+			return this.handleGetMe(principal);
+		}
+		if (path === '/auth/password' && method === 'POST') {
+			return this.handleChangeOwnPassword(principal, request);
+		}
+		if (path === '/auth/rotate-key' && method === 'POST') {
+			return this.handleRotateOwnKey(principal);
 		}
 
-		const authMatch = path.match(/^\/internal\/auth\/([^/]+)$/);
-		if (authMatch) {
-			const accountId = decodeURIComponent(authMatch[1]);
-			if (method === 'GET') return this.handleGetAuthState(accountId);
-			if (method === 'POST') return this.handleUpsertAuthState(accountId, request);
-			if (method === 'DELETE') return this.handleDeleteAuthState(accountId);
+		// 6. Admin-only User Account Management endpoints
+		if (path === '/users' || path.startsWith('/users/')) {
+			if (principal.role !== 'admin') {
+				return Response.json({ error: 'Forbidden: Admin only' }, { status: 403 });
+			}
+			if (path === '/users' && method === 'GET') {
+				return Response.json({ users: this.listPanelUsers() });
+			}
+			if (path === '/users' && method === 'POST') {
+				return this.handleCreatePanelUser(request);
+			}
+			const rotateMatch = path.match(/^\/users\/([^/]+)\/rotate-key$/);
+			if (rotateMatch && method === 'POST') {
+				return this.handleRotateUserKey(decodeURIComponent(rotateMatch[1]));
+			}
+			const userMatch = path.match(/^\/users\/([^/]+)$/);
+			if (userMatch) {
+				const targetUser = decodeURIComponent(userMatch[1]);
+				if (method === 'PATCH') return this.handleUpdatePanelUser(targetUser, request);
+				if (method === 'DELETE') return this.handleDeletePanelUser(targetUser);
+			}
 		}
 
-		if (path === '/internal/events' && method === 'POST') {
-			return this.handleContainerEvent(request);
-		}
-
-		// 3. Public HTTP API
+		// 7. Health & WhatsApp Account endpoints (tenant-scoped)
 		if (path === '/health' && method === 'GET') {
-			return this.handleHealth();
+			return this.handleHealth(principal, url);
 		}
 
 		if (path === '/accounts' && method === 'GET') {
-			return Response.json({ accounts: this.listAccounts() });
+			const ownerFilter =
+				principal.role === 'admin'
+					? url.searchParams.get('owner')?.trim() || undefined
+					: principal.username;
+			return Response.json({ accounts: this.listAccounts(ownerFilter) });
 		}
 
 		if (path === '/accounts' && method === 'POST') {
-			return this.handleCreateAccount(request);
+			return this.handleCreateAccount(principal, request);
 		}
 
 		const qrMatch = path.match(/^\/accounts\/([^/]+)\/qr$/);
 		if (qrMatch && method === 'GET') {
 			const accountId = decodeURIComponent(qrMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
 			const entry = this.qrCache.get(accountId);
 			if (!entry) {
 				return Response.json(
@@ -153,44 +319,483 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			return Response.json({ accountId, qr: entry.qr, updatedAt: entry.updatedAt });
 		}
 
+		const pairCodeMatch = path.match(/^\/accounts\/([^/]+)\/pair-code$/);
+		if (pairCodeMatch && method === 'POST') {
+			const accountId = decodeURIComponent(pairCodeMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			const body = (await request.json()) as { phoneNumber?: string };
+			this.renewActivityTimeout();
+			const res = await this.containerFetch(
+				`http://container/internal/accounts/${encodeURIComponent(accountId)}/pair-code`,
+				{
+					method: 'POST',
+					headers: { 'Content-Type': 'application/json' },
+					body: JSON.stringify(body),
+				}
+			);
+			return new Response(await res.text(), {
+				status: res.status,
+				headers: { 'Content-Type': 'application/json' },
+			});
+		}
+
+		const groupsMatch = path.match(/^\/accounts\/([^/]+)\/groups$/);
+		if (groupsMatch && method === 'GET') {
+			const accountId = decodeURIComponent(groupsMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			this.renewActivityTimeout();
+			const res = await this.containerFetch(
+				`http://container/internal/accounts/${encodeURIComponent(accountId)}/groups`
+			);
+			return new Response(await res.text(), {
+				status: res.status,
+				headers: { 'Content-Type': 'application/json' },
+			});
+		}
+
+		const webhookMatch = path.match(/^\/accounts\/([^/]+)\/webhook$/);
+		if (webhookMatch && method === 'PUT') {
+			const accountId = decodeURIComponent(webhookMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			return this.handleUpdateWebhook(accountId, request);
+		}
+
+		const webhookTestMatch = path.match(/^\/accounts\/([^/]+)\/webhook\/test$/);
+		if (webhookTestMatch && method === 'POST') {
+			const accountId = decodeURIComponent(webhookTestMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			return this.handleTestWebhook(accountId);
+		}
+
 		const reconnectMatch = path.match(/^\/accounts\/([^/]+)\/reconnect$/);
 		if (reconnectMatch && method === 'POST') {
 			const accountId = decodeURIComponent(reconnectMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
 			return this.handleStartAccount(accountId);
 		}
 
 		const sendMatch = path.match(/^\/accounts\/([^/]+)\/messages\/send$/);
 		if (sendMatch && method === 'POST') {
 			const accountId = decodeURIComponent(sendMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
 			const body = (await request.json()) as SendMessageInput;
 			const result = await this.sendMessage(accountId, body);
 			return Response.json(result, { status: result.ok ? 200 : 502 });
 		}
 
+		const chatsMatch = path.match(/^\/accounts\/([^/]+)\/chats$/);
+		if (chatsMatch && method === 'GET') {
+			const accountId = decodeURIComponent(chatsMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			return this.handleListChats(accountId);
+		}
+
 		const messagesMatch = path.match(/^\/accounts\/([^/]+)\/messages$/);
 		if (messagesMatch && method === 'GET') {
 			const accountId = decodeURIComponent(messagesMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
 			return this.handleListMessages(accountId, url);
 		}
 
 		const accountMatch = path.match(/^\/accounts\/([^/]+)$/);
 		if (accountMatch && method === 'DELETE') {
 			const accountId = decodeURIComponent(accountMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
 			return this.handleDeleteAccount(accountId);
 		}
 
 		return Response.json({ error: 'Not Found' }, { status: 404 });
 	}
 
-	// --- WebSocket Hibernation Handlers ---
+	// --- Authentication & Multi-User Management ---
 
-	private handleWebSocketUpgrade(url: URL): Response {
+	private async handleLogin(request: Request): Promise<Response> {
+		const body = (await request.json().catch(() => ({}))) as {
+			username?: string;
+			password?: string;
+		};
+		const username = (body.username?.trim().toLowerCase() || 'admin');
+		const password = body.password ?? '';
+
+		if (!password) {
+			return Response.json({ error: '請輸入密碼' }, { status: 400 });
+		}
+
+		if (username === 'admin') {
+			const adminPw = this.env.ADMIN_PASSWORD;
+			const apiToken = this.env.API_TOKEN;
+			const matchesAdminPw = adminPw ? timingSafeEqual(password, adminPw) : false;
+			const matchesApiToken = apiToken ? timingSafeEqual(password, apiToken) : false;
+
+			if (!matchesAdminPw && !matchesApiToken) {
+				return Response.json({ error: '管理員帳號或密碼錯誤' }, { status: 401 });
+			}
+
+			const sessionToken = await signSessionToken(
+				{ sub: 'admin', role: 'admin', exp: Date.now() + SESSION_TTL_MS },
+				this.signingSecret
+			);
+
+			return Response.json({
+				ok: true,
+				token: sessionToken,
+				user: {
+					username: 'admin',
+					displayName: 'Administrator',
+					role: 'admin',
+					apiKey: this.env.API_TOKEN ?? null,
+				},
+			});
+		}
+
+		const row = this.db
+			.exec<{
+				username: string;
+				display_name: string | null;
+				password_hash: string;
+				password_salt: string;
+				api_key: string;
+				max_wa_accounts: number;
+				active: number;
+			}>(
+				`SELECT username, display_name, password_hash, password_salt, api_key, max_wa_accounts, active
+				 FROM panel_users WHERE username = ?`,
+				username
+			)
+			.toArray()[0];
+
+		if (!row || !(await verifyPassword(password, row.password_hash, row.password_salt))) {
+			return Response.json({ error: '帳戶名稱或密碼錯誤' }, { status: 401 });
+		}
+
+		if (row.active !== 1) {
+			return Response.json({ error: '此帳戶已被停用，請聯絡管理員' }, { status: 403 });
+		}
+
+		const sessionToken = await signSessionToken(
+			{ sub: row.username, role: 'user', exp: Date.now() + SESSION_TTL_MS },
+			this.signingSecret
+		);
+
+		return Response.json({
+			ok: true,
+			token: sessionToken,
+			user: {
+				username: row.username,
+				displayName: row.display_name,
+				role: 'user',
+				apiKey: row.api_key,
+				maxWaAccounts: row.max_wa_accounts,
+			},
+		});
+	}
+
+	private handleGetMe(principal: AuthPrincipal): Response {
+		if (principal.role === 'admin') {
+			return Response.json({
+				user: {
+					username: 'admin',
+					displayName: 'Administrator',
+					role: 'admin',
+					apiKey: this.env.API_TOKEN ?? null,
+				},
+			});
+		}
+
+		const row = this.db
+			.exec<{
+				username: string;
+				display_name: string | null;
+				api_key: string;
+				max_wa_accounts: number;
+			}>(
+				`SELECT username, display_name, api_key, max_wa_accounts
+				 FROM panel_users WHERE username = ?`,
+				principal.username
+			)
+			.toArray()[0];
+
+		return Response.json({
+			user: {
+				username: principal.username,
+				displayName: row?.display_name ?? principal.displayName,
+				role: 'user',
+				apiKey: row?.api_key ?? null,
+				maxWaAccounts: row?.max_wa_accounts ?? 5,
+			},
+		});
+	}
+
+	private async handleChangeOwnPassword(
+		principal: AuthPrincipal,
+		request: Request
+	): Promise<Response> {
+		if (principal.role === 'admin') {
+			return Response.json(
+				{ error: 'Admin 密碼由 Cloudflare Secret (ADMIN_PASSWORD) 管理' },
+				{ status: 400 }
+			);
+		}
+		const body = (await request.json()) as {
+			currentPassword?: string;
+			newPassword?: string;
+		};
+		if (!body.currentPassword || !body.newPassword || body.newPassword.length < 6) {
+			return Response.json({ error: '新密碼長度至少需 6 個字元' }, { status: 400 });
+		}
+
+		const row = this.db
+			.exec<{ password_hash: string; password_salt: string }>(
+				`SELECT password_hash, password_salt FROM panel_users WHERE username = ?`,
+				principal.username
+			)
+			.toArray()[0];
+
+		if (
+			!row ||
+			!(await verifyPassword(body.currentPassword, row.password_hash, row.password_salt))
+		) {
+			return Response.json({ error: '現有密碼不正確' }, { status: 401 });
+		}
+
+		const { hashHex, saltHex } = await hashPassword(body.newPassword);
+		this.db.exec(
+			`UPDATE panel_users SET password_hash = ?, password_salt = ? WHERE username = ?`,
+			hashHex,
+			saltHex,
+			principal.username
+		);
+		return Response.json({ ok: true });
+	}
+
+	private handleRotateOwnKey(principal: AuthPrincipal): Response {
+		if (principal.role === 'admin') {
+			return Response.json(
+				{ error: 'Admin Master API_TOKEN 由 Cloudflare Secret 管理' },
+				{ status: 400 }
+			);
+		}
+		return this.handleRotateUserKey(principal.username);
+	}
+
+	private listPanelUsers(): PanelUserSummary[] {
+		const rows = this.db
+			.exec<{
+				username: string;
+				display_name: string | null;
+				api_key: string;
+				max_wa_accounts: number;
+				active: number;
+				wa_account_count: number;
+				created_at: number;
+			}>(
+				`SELECT u.username,
+				        u.display_name,
+				        u.api_key,
+				        u.max_wa_accounts,
+				        u.active,
+				        u.created_at,
+				        (SELECT COUNT(*) FROM wa_accounts a WHERE a.owner_id = u.username) AS wa_account_count
+				 FROM panel_users u
+				 ORDER BY u.created_at ASC`
+			)
+			.toArray();
+
+		return rows.map((r) => ({
+			username: r.username,
+			display_name: r.display_name,
+			api_key: r.api_key,
+			max_wa_accounts: r.max_wa_accounts,
+			active: r.active === 1,
+			wa_account_count: r.wa_account_count,
+			created_at: r.created_at,
+		}));
+	}
+
+	private async handleCreatePanelUser(request: Request): Promise<Response> {
+		const body = (await request.json()) as {
+			username?: string;
+			displayName?: string;
+			password?: string;
+			maxWaAccounts?: number;
+		};
+		const username = body.username?.trim().toLowerCase();
+		if (!username || username === 'admin' || !/^[a-z0-9_-]{2,32}$/.test(username)) {
+			return Response.json(
+				{ error: '帳戶名稱須為 2–32 位小寫英文、數字、- 或 _（且不可為 admin）' },
+				{ status: 400 }
+			);
+		}
+		if (!body.password || body.password.length < 6) {
+			return Response.json({ error: '密碼長度至少需 6 個字元' }, { status: 400 });
+		}
+
+		const exists = this.db
+			.exec<{ username: string }>(
+				`SELECT username FROM panel_users WHERE username = ?`,
+				username
+			)
+			.toArray()[0];
+		if (exists) {
+			return Response.json({ error: `帳戶 "${username}" 已存在` }, { status: 409 });
+		}
+
+		const maxWa = Math.max(1, Math.min(Number(body.maxWaAccounts ?? 5), 50));
+		const { hashHex, saltHex } = await hashPassword(body.password);
+		const apiKey = generateRandomToken('wsa_', 24);
+		const now = Date.now();
+
+		this.db.exec(
+			`INSERT INTO panel_users
+			 (username, display_name, password_hash, password_salt, api_key, max_wa_accounts, active, created_at)
+			 VALUES (?, ?, ?, ?, ?, ?, 1, ?)`,
+			username,
+			body.displayName?.trim() || null,
+			hashHex,
+			saltHex,
+			apiKey,
+			maxWa,
+			now
+		);
+
+		return Response.json({
+			ok: true,
+			user: {
+				username,
+				display_name: body.displayName?.trim() || null,
+				api_key: apiKey,
+				max_wa_accounts: maxWa,
+				active: true,
+				wa_account_count: 0,
+				created_at: now,
+			},
+		});
+	}
+
+	private async handleUpdatePanelUser(username: string, request: Request): Promise<Response> {
+		if (username === 'admin') {
+			return Response.json({ error: '不可修改內建 admin 帳戶' }, { status: 400 });
+		}
+		const existing = this.db
+			.exec<{ username: string }>(
+				`SELECT username FROM panel_users WHERE username = ?`,
+				username
+			)
+			.toArray()[0];
+		if (!existing) {
+			return Response.json({ error: '找不到此帳戶' }, { status: 404 });
+		}
+
+		const body = (await request.json()) as {
+			displayName?: string;
+			password?: string;
+			maxWaAccounts?: number;
+			active?: boolean;
+		};
+
+		if (body.password !== undefined) {
+			if (body.password.length < 6) {
+				return Response.json({ error: '密碼長度至少需 6 個字元' }, { status: 400 });
+			}
+			const { hashHex, saltHex } = await hashPassword(body.password);
+			this.db.exec(
+				`UPDATE panel_users SET password_hash = ?, password_salt = ? WHERE username = ?`,
+				hashHex,
+				saltHex,
+				username
+			);
+		}
+
+		if (body.displayName !== undefined) {
+			this.db.exec(
+				`UPDATE panel_users SET display_name = ? WHERE username = ?`,
+				body.displayName.trim() || null,
+				username
+			);
+		}
+
+		if (body.maxWaAccounts !== undefined) {
+			const maxWa = Math.max(1, Math.min(Number(body.maxWaAccounts), 50));
+			this.db.exec(
+				`UPDATE panel_users SET max_wa_accounts = ? WHERE username = ?`,
+				maxWa,
+				username
+			);
+		}
+
+		if (body.active !== undefined) {
+			this.db.exec(
+				`UPDATE panel_users SET active = ? WHERE username = ?`,
+				body.active ? 1 : 0,
+				username
+			);
+		}
+
+		return Response.json({ ok: true, username });
+	}
+
+	private handleRotateUserKey(username: string): Response {
+		const newKey = generateRandomToken('wsa_', 24);
+		this.db.exec(`UPDATE panel_users SET api_key = ? WHERE username = ?`, newKey, username);
+		return Response.json({ ok: true, username, apiKey: newKey });
+	}
+
+	private async handleDeletePanelUser(username: string): Promise<Response> {
+		if (username === 'admin') {
+			return Response.json({ error: '不可刪除 admin' }, { status: 400 });
+		}
+		// Cleanly log out and delete all WhatsApp bindings owned by this user
+		const owned = this.db
+			.exec<{ id: string }>(`SELECT id FROM wa_accounts WHERE owner_id = ?`, username)
+			.toArray();
+		for (const acc of owned) {
+			await this.handleDeleteAccount(acc.id);
+		}
+		this.db.exec(`DELETE FROM panel_users WHERE username = ?`, username);
+		return Response.json({ ok: true, username, deletedWaAccounts: owned.length });
+	}
+
+	// --- WebSocket Hibernation Handlers (Scoped per Principal) ---
+
+	private handleWebSocketUpgrade(url: URL, principal: AuthPrincipal): Response {
 		const accountFilter = url.searchParams.get('accountId')?.trim();
+		if (accountFilter && !this.canAccessAccount(principal, accountFilter)) {
+			return Response.json({ error: 'Forbidden' }, { status: 403 });
+		}
+
 		const pair = new WebSocketPair();
 		const [client, server] = Object.values(pair);
 
-		const tags = accountFilter ? [accountFilter] : ['*'];
+		const tags = accountFilter
+			? [`acct:${accountFilter}`]
+			: principal.role === 'admin'
+				? ['role:admin']
+				: [`owner:${principal.username}`];
+
 		this.ctx.acceptWebSocket(server, tags);
+		const attachment: WsAttachment = {
+			username: principal.username,
+			role: principal.role,
+		};
+		server.serializeAttachment(attachment);
 
 		return new Response(null, { status: 101, webSocket: client });
 	}
@@ -202,6 +807,26 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			cmd = JSON.parse(raw) as ClientCommand;
 		} catch {
 			ws.send(JSON.stringify({ error: 'Invalid JSON payload' }));
+			return;
+		}
+
+		const att = ws.deserializeAttachment() as WsAttachment | null;
+		const principal: AuthPrincipal = {
+			username: att?.username ?? '',
+			role: att?.role ?? 'user',
+			displayName: null,
+		};
+
+		if (!this.canAccessAccount(principal, cmd.accountId)) {
+			ws.send(
+				JSON.stringify({
+					type: 'command.result',
+					requestId: cmd.requestId,
+					accountId: cmd.accountId,
+					timestamp: Date.now(),
+					data: { ok: false, error: 'Forbidden account access' },
+				})
+			);
 			return;
 		}
 
@@ -237,46 +862,70 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private broadcastEvent(event: ServerEvent): void {
 		const payload = JSON.stringify(event);
+		const owner = this.getAccountOwner(event.accountId);
 		const sockets = new Set<WebSocket>([
-			...this.ctx.getWebSockets('*'),
-			...this.ctx.getWebSockets(event.accountId),
+			...this.ctx.getWebSockets('role:admin'),
+			...this.ctx.getWebSockets(`acct:${event.accountId}`),
+			...(owner ? this.ctx.getWebSockets(`owner:${owner}`) : []),
 		]);
 		for (const ws of sockets) {
 			try {
 				ws.send(payload);
 			} catch {
-				// Ignore broken sockets; runtime will clean them up
+				// Runtime cleans up broken sockets
 			}
 		}
 	}
 
-	// --- Account & Container Management ---
+	// --- WhatsApp Account & Container Management ---
 
-	private listAccounts(): AccountRecord[] {
-		const rows = this.db
-			.exec<{
-				id: string;
-				label: string | null;
-				phone_number: string | null;
-				status: AccountStatus;
-				last_connected_at: number | null;
-				created_at: number;
-			}>(
-				`SELECT id, label, phone_number, status, last_connected_at, created_at
-				 FROM wa_accounts ORDER BY created_at ASC`
-			)
-			.toArray();
+	private listAccounts(ownerId?: string): AccountRecord[] {
+		const query = ownerId
+			? `SELECT id, owner_id, label, phone_number, status, webhook_url, webhook_secret, last_connected_at, created_at
+			   FROM wa_accounts WHERE owner_id = ? ORDER BY created_at ASC`
+			: `SELECT id, owner_id, label, phone_number, status, webhook_url, webhook_secret, last_connected_at, created_at
+			   FROM wa_accounts ORDER BY created_at ASC`;
+
+		const rows = (
+			ownerId
+				? this.db.exec<{
+						id: string;
+						owner_id: string;
+						label: string | null;
+						phone_number: string | null;
+						status: AccountStatus;
+						webhook_url: string | null;
+						webhook_secret: string | null;
+						last_connected_at: number | null;
+						created_at: number;
+				  }>(query, ownerId)
+				: this.db.exec<{
+						id: string;
+						owner_id: string;
+						label: string | null;
+						phone_number: string | null;
+						status: AccountStatus;
+						webhook_url: string | null;
+						webhook_secret: string | null;
+						last_connected_at: number | null;
+						created_at: number;
+				  }>(query)
+		).toArray();
+
 		return rows.map((r) => ({
 			id: r.id,
+			owner_id: r.owner_id,
 			label: r.label,
 			phone_number: r.phone_number,
 			status: r.status,
+			webhook_url: r.webhook_url,
+			has_webhook_secret: Boolean(r.webhook_secret),
 			last_connected_at: r.last_connected_at,
 			created_at: r.created_at,
 		}));
 	}
 
-	private async handleHealth(): Promise<Response> {
+	private async handleHealth(principal: AuthPrincipal, url: URL): Promise<Response> {
 		const state = await this.getState();
 		let containerHealth: unknown = null;
 		if (state.status === 'running' || state.status === 'healthy') {
@@ -287,11 +936,22 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				containerHealth = { reachable: false };
 			}
 		}
+		const ownerFilter =
+			principal.role === 'admin'
+				? url.searchParams.get('owner')?.trim() || undefined
+				: principal.username;
+
 		return Response.json({
 			ok: true,
+			user: {
+				username: principal.username,
+				role: principal.role,
+				displayName: principal.displayName,
+				maxWaAccounts: principal.maxWaAccounts,
+			},
 			containerState: state,
 			containerHealth,
-			accounts: this.listAccounts(),
+			accounts: this.listAccounts(ownerFilter),
 			connectedWsClients: this.ctx.getWebSockets().length,
 		});
 	}
@@ -313,24 +973,63 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 	}
 
-	private async handleCreateAccount(request: Request): Promise<Response> {
-		const body = (await request.json()) as { id?: string; label?: string };
+	private async handleCreateAccount(
+		principal: AuthPrincipal,
+		request: Request
+	): Promise<Response> {
+		const body = (await request.json()) as {
+			id?: string;
+			label?: string;
+			ownerId?: string;
+		};
 		const id = body.id?.trim().toLowerCase();
 		if (!id || !/^[a-z0-9_-]{1,32}$/.test(id)) {
 			return Response.json(
-				{ error: 'Invalid account id (use 1-32 lowercase alphanumeric, -, _)' },
+				{ error: 'WhatsApp 代號須為 1–32 位小寫英文、數字、- 或 _' },
 				{ status: 400 }
 			);
 		}
 
+		const targetOwner =
+			principal.role === 'admin'
+				? (body.ownerId?.trim().toLowerCase() || 'admin')
+				: principal.username;
+
+		const existingOwner = this.getAccountOwner(id);
+		if (existingOwner && existingOwner !== targetOwner && principal.role !== 'admin') {
+			return Response.json(
+				{ error: `代號 "${id}" 已被其他帳戶使用，請換另一個代號（例如 ${principal.username}_${id}）` },
+				{ status: 409 }
+			);
+		}
+
+		// Enforce quota for non-admin users when creating a new device
+		if (principal.role !== 'admin' && !existingOwner) {
+			const countRow = this.db
+				.exec<{ cnt: number }>(
+					`SELECT COUNT(*) AS cnt FROM wa_accounts WHERE owner_id = ?`,
+					principal.username
+				)
+				.one();
+			const maxAllowed = principal.maxWaAccounts ?? 5;
+			if ((countRow?.cnt ?? 0) >= maxAllowed) {
+				return Response.json(
+					{ error: `已達此帳戶可綁定上限（最多 ${maxAllowed} 個 WhatsApp 號碼）` },
+					{ status: 403 }
+				);
+			}
+		}
+
 		const now = Date.now();
 		this.db.exec(
-			`INSERT INTO wa_accounts (id, label, status, created_at)
-			 VALUES (?, ?, 'connecting', ?)
+			`INSERT INTO wa_accounts (id, owner_id, label, status, created_at)
+			 VALUES (?, ?, ?, 'connecting', ?)
 			 ON CONFLICT(id) DO UPDATE SET
+			   owner_id = excluded.owner_id,
 			   label = COALESCE(excluded.label, wa_accounts.label),
 			   status = 'connecting'`,
 			id,
+			targetOwner,
 			body.label ?? null,
 			now
 		);
@@ -369,8 +1068,11 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		accountId: string,
 		input: SendMessageInput
 	): Promise<SendMessageResult> {
-		if (!input.to || (!input.text && !input.mediaUrl)) {
-			return { ok: false, error: 'Must provide `to` and either `text` or `mediaUrl`' };
+		if (!input.to || (!input.text && !input.mediaUrl && !(input.reactEmoji && input.reactMessageId))) {
+			return {
+				ok: false,
+				error: 'Must provide `to` and `text`, `mediaUrl`, or `reactEmoji` + `reactMessageId`',
+			};
 		}
 
 		const idempotencyKey = input.idempotencyKey ?? crypto.randomUUID();
@@ -415,6 +1117,32 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 					result.waMessageId ?? null,
 					idempotencyKey
 				);
+				const normalizedChatJid = input.to.includes('@')
+					? input.to
+					: `${input.to.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
+				const now = Date.now();
+				this.ctx.waitUntil(
+					this.env.DB.prepare(
+						`INSERT OR IGNORE INTO wa_messages
+						 (id, account_id, wa_message_id, chat_jid, sender_jid, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
+						 VALUES (?, ?, ?, ?, 'me', ?, 'out', ?, ?, ?, ?, 'sent', ?, ?)`
+					)
+						.bind(
+							crypto.randomUUID(),
+							accountId,
+							result.waMessageId ?? idempotencyKey,
+							normalizedChatJid,
+							normalizedChatJid.endsWith('@g.us') ? 1 : 0,
+							input.text ?? (input.reactEmoji ? `[Reaction ${input.reactEmoji}]` : null),
+							input.mediaUrl ?? null,
+							input.mediaMime ?? null,
+							input.replyToId ?? null,
+							now,
+							now
+						)
+						.run()
+						.catch(() => undefined)
+				);
 				return { ...result, idempotencyKey };
 			}
 			this.db.exec(
@@ -424,7 +1152,6 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			);
 			return { ok: false, idempotencyKey, error: result.error ?? `HTTP ${res.status}` };
 		} catch (err) {
-			// Keep status='queued' so it can be retried when container reconnects
 			return {
 				ok: false,
 				queued: true,
@@ -469,6 +1196,25 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		} catch {
 			return false;
 		}
+	}
+
+	private async handleListChats(accountId: string): Promise<Response> {
+		const stmt = `
+			SELECT m1.chat_jid,
+			       MAX(m1.is_group) AS is_group,
+			       MAX(m1.raw_timestamp) AS last_timestamp,
+			       COUNT(*) AS message_count,
+			       (SELECT m2.text FROM wa_messages m2
+			        WHERE m2.account_id = m1.account_id AND m2.chat_jid = m1.chat_jid
+			        ORDER BY m2.raw_timestamp DESC LIMIT 1) AS last_text
+			FROM wa_messages m1
+			WHERE m1.account_id = ?
+			GROUP BY m1.chat_jid
+			ORDER BY last_timestamp DESC
+			LIMIT 100
+		`;
+		const { results } = await this.env.DB.prepare(stmt).bind(accountId).all();
+		return Response.json({ accountId, chats: results });
 	}
 
 	private async handleListMessages(accountId: string, url: URL): Promise<Response> {
@@ -623,6 +1369,126 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 
 		this.broadcastEvent(event);
+		this.enqueueWebhookIfConfigured(event);
 		return Response.json({ ok: true });
+	}
+
+	// --- Per-Account Outbound Webhook (GOWA-style HMAC signed delivery + retry) ---
+
+	private async handleUpdateWebhook(accountId: string, request: Request): Promise<Response> {
+		const body = (await request.json()) as {
+			webhookUrl?: string | null;
+			webhookSecret?: string | null;
+		};
+		const urlVal = body.webhookUrl?.trim() || null;
+		if (urlVal && !/^https?:\/\//i.test(urlVal)) {
+			return Response.json({ error: 'Webhook URL 必須以 http:// 或 https:// 開頭' }, { status: 400 });
+		}
+
+		if (body.webhookSecret !== undefined) {
+			this.db.exec(
+				`UPDATE wa_accounts SET webhook_url = ?, webhook_secret = ? WHERE id = ?`,
+				urlVal,
+				body.webhookSecret?.trim() || null,
+				accountId
+			);
+		} else {
+			this.db.exec(
+				`UPDATE wa_accounts SET webhook_url = ? WHERE id = ?`,
+				urlVal,
+				accountId
+			);
+		}
+		return Response.json({ ok: true, accountId, webhookUrl: urlVal });
+	}
+
+	private async handleTestWebhook(accountId: string): Promise<Response> {
+		const row = this.db
+			.exec<{ webhook_url: string | null; webhook_secret: string | null }>(
+				`SELECT webhook_url, webhook_secret FROM wa_accounts WHERE id = ?`,
+				accountId
+			)
+			.toArray()[0];
+
+		if (!row?.webhook_url) {
+			return Response.json({ error: '此號碼尚未設定 Webhook URL' }, { status: 400 });
+		}
+
+		const testPayload = {
+			type: 'webhook.test',
+			accountId,
+			timestamp: Date.now(),
+			data: { message: 'Test ping from WS-Connector internal console' },
+		};
+
+		try {
+			const status = await this.deliverWebhookOnce(
+				row.webhook_url,
+				row.webhook_secret,
+				testPayload
+			);
+			return Response.json({ ok: status >= 200 && status < 300, status });
+		} catch (err) {
+			return Response.json({ ok: false, error: String(err) }, { status: 502 });
+		}
+	}
+
+	private enqueueWebhookIfConfigured(event: ServerEvent): void {
+		const row = this.db
+			.exec<{ webhook_url: string | null; webhook_secret: string | null }>(
+				`SELECT webhook_url, webhook_secret FROM wa_accounts WHERE id = ?`,
+				event.accountId
+			)
+			.toArray()[0];
+
+		if (!row?.webhook_url) return;
+		this.ctx.waitUntil(
+			this.dispatchWebhookWithRetry(row.webhook_url, row.webhook_secret, event)
+		);
+	}
+
+	private async deliverWebhookOnce(
+		webhookUrl: string,
+		webhookSecret: string | null,
+		payloadObj: unknown
+	): Promise<number> {
+		const rawBody = JSON.stringify(payloadObj);
+		const headers: Record<string, string> = {
+			'Content-Type': 'application/json',
+			'User-Agent': 'WS-Connector-Webhook/1.0',
+		};
+		if (webhookSecret) {
+			headers['X-WS-Signature'] = await signHmacHex(rawBody, webhookSecret);
+		}
+		const res = await fetch(webhookUrl, {
+			method: 'POST',
+			headers,
+			body: rawBody,
+		});
+		return res.status;
+	}
+
+	private async dispatchWebhookWithRetry(
+		webhookUrl: string,
+		webhookSecret: string | null,
+		event: ServerEvent
+	): Promise<void> {
+		for (let attempt = 0; attempt < 3; attempt++) {
+			try {
+				const status = await this.deliverWebhookOnce(webhookUrl, webhookSecret, event);
+				if (status >= 200 && status < 300) return;
+				if (status >= 400 && status < 500 && status !== 429) return;
+			} catch (err) {
+				console.error(
+					JSON.stringify({
+						event: 'webhook_delivery_error',
+						accountId: event.accountId,
+						attempt: attempt + 1,
+						error: String(err),
+					})
+				);
+			}
+			await new Promise((r) => setTimeout(r, 1000 * 2 ** attempt));
+		}
 	}
 }

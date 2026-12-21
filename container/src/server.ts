@@ -77,6 +77,21 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, ok ? 200 : 503, { ok });
 		}
 
+		const pairCodeMatch = path.match(/^\/internal\/accounts\/([^/]+)\/pair-code$/);
+		if (pairCodeMatch && method === 'POST') {
+			const accountId = decodeURIComponent(pairCodeMatch[1]);
+			const body = await readJsonBody<{ phoneNumber?: string }>(req);
+			const result = await manager.requestPairingCode(accountId, body.phoneNumber ?? '');
+			return sendJson(res, result.ok ? 200 : 400, result);
+		}
+
+		const groupsMatch = path.match(/^\/internal\/accounts\/([^/]+)\/groups$/);
+		if (groupsMatch && method === 'GET') {
+			const accountId = decodeURIComponent(groupsMatch[1]);
+			const result = await manager.listGroups(accountId);
+			return sendJson(res, result.ok ? 200 : 503, result);
+		}
+
 		return sendJson(res, 404, { error: 'Not Found' });
 	} catch (err) {
 		return sendJson(res, 500, {

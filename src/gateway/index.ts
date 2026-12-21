@@ -1,3 +1,4 @@
+import { timingSafeEqual } from './crypto-auth';
 import { WhatsAppHub, type GatewayEnv } from './hub';
 import { DASHBOARD_HTML } from './ui';
 
@@ -14,21 +15,12 @@ function extractBearerToken(request: Request): string | null {
 	return url.searchParams.get('token');
 }
 
-function timingSafeEqual(a: string, b: string): boolean {
-	if (a.length !== b.length) return false;
-	let diff = 0;
-	for (let i = 0; i < a.length; i++) {
-		diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-	}
-	return diff === 0;
-}
-
 export default {
 	async fetch(request: Request, env: GatewayEnv): Promise<Response> {
 		const url = new URL(request.url);
 		const path = url.pathname;
 
-		// 0. Web Dashboard UI shell (authenticates API/WS calls client-side with Bearer token)
+		// 0. Web Dashboard UI shell
 		if (request.method === 'GET' && (path === '/' || path === '/ui')) {
 			return new Response(DASHBOARD_HTML, {
 				headers: {
@@ -42,6 +34,8 @@ export default {
 		if (request.method === 'GET' && path === '/favicon.ico') {
 			return new Response(null, { status: 204 });
 		}
+
+		const hub = env.WHATSAPP_HUB.getByName(HUB_INSTANCE_NAME);
 
 		// 1. Internal bridge routes (Container -> Worker/DO/R2)
 		if (path.startsWith('/internal/')) {
@@ -69,23 +63,20 @@ export default {
 				});
 			}
 
-			const hub = env.WHATSAPP_HUB.getByName(HUB_INSTANCE_NAME);
 			return hub.fetch(request);
 		}
 
-		// 2. Public API & WebSocket authentication
-		const expectedApiToken = env.API_TOKEN;
-		if (expectedApiToken) {
-			const provided = extractBearerToken(request);
-			if (!provided || !timingSafeEqual(provided, expectedApiToken)) {
-				return Response.json({ error: 'Unauthorized' }, { status: 401 });
-			}
-		}
-
-		// 3. Authenticated R2 media proxy
+		// 2. Authenticated & tenant-scoped R2 media proxy
 		const mediaMatch = path.match(/^\/media\/(.+)$/);
 		if (mediaMatch && request.method === 'GET') {
 			const key = decodeURIComponent(mediaMatch[1]);
+			const accountId = key.split('/')[0] ?? '';
+			const token = extractBearerToken(request);
+			const authorized = await hub.authorizeMediaAccess(token, accountId);
+			if (!authorized) {
+				return Response.json({ error: 'Unauthorized' }, { status: 401 });
+			}
+
 			const obj = await env.MEDIA_BUCKET.get(key);
 			if (!obj) {
 				return Response.json({ error: 'Media not found' }, { status: 404 });
@@ -96,8 +87,7 @@ export default {
 			return new Response(obj.body, { headers });
 		}
 
-		// 4. Forward all other HTTP & WS requests to the WhatsAppHub Durable Object
-		const hub = env.WHATSAPP_HUB.getByName(HUB_INSTANCE_NAME);
+		// 3. Forward all auth, user-management, WhatsApp API & WS requests to WhatsAppHub DO
 		return hub.fetch(request);
 	},
 

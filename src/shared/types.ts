@@ -5,13 +5,41 @@ export type AccountStatus =
 	| 'connected'
 	| 'logged_out';
 
+export type UserRole = 'admin' | 'user';
+
+export interface AuthPrincipal {
+	username: string;
+	role: UserRole;
+	displayName: string | null;
+	maxWaAccounts?: number;
+}
+
+export interface PanelUserSummary {
+	username: string;
+	display_name: string | null;
+	api_key: string;
+	max_wa_accounts: number;
+	active: boolean;
+	wa_account_count: number;
+	created_at: number;
+}
+
 export interface AccountRecord {
 	id: string;
+	owner_id: string;
 	label: string | null;
 	phone_number: string | null;
 	status: AccountStatus;
+	webhook_url: string | null;
+	has_webhook_secret: boolean;
 	last_connected_at: number | null;
 	created_at: number;
+}
+
+export interface GroupSummary {
+	jid: string;
+	subject: string;
+	size: number;
 }
 
 export interface MediaAttachment {
@@ -38,6 +66,8 @@ export interface SendMessageInput {
 	mediaUrl?: string;
 	mediaMime?: string;
 	replyToId?: string;
+	reactEmoji?: string;
+	reactMessageId?: string;
 	idempotencyKey?: string;
 }
 

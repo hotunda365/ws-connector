@@ -1,387 +1,1011 @@
 export const DASHBOARD_HTML = `<!DOCTYPE html>
-<html lang="zh-HK">
+<html lang="zh-HK" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>WS-Connector · 多帳號 WhatsApp 控制台</title>
+  <title>ws-connector · WhatsApp Multi-Device Console</title>
   <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <style>
     :root {
-      --bg: #0b1120;
-      --panel: #111827;
-      --panel-2: #1e293b;
-      --border: #283548;
+      --topbar-bg: #ffffff;
+      --sidebar-bg: #ffffff;
+      --canvas-bg: #f3f6f8;
+      --card-bg: #ffffff;
+      --card-sub-bg: #f8fafc;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #64748b;
+      --primary: #1f7a96;
+      --primary-hover: #176279;
+      --nav-active-bg: #d7ebf2;
+      --nav-active-text: #0f4c5c;
+      --badge-ok-bg: #cffafe;
+      --badge-ok-text: #0369a1;
+      --badge-warn-bg: #fef3c7;
+      --badge-warn-text: #b45309;
+      --badge-err-bg: #fee2e2;
+      --badge-err-text: #b91c1c;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+      --modal-backdrop: rgba(15, 23, 42, 0.45);
+    }
+    [data-theme="dark"] {
+      --topbar-bg: #0f172a;
+      --sidebar-bg: #0f172a;
+      --canvas-bg: #090e1a;
+      --card-bg: #111827;
+      --card-sub-bg: #1e293b;
+      --border: #263248;
       --text: #f1f5f9;
       --muted: #94a3b8;
-      --accent: #22c55e;
-      --accent-hover: #16a34a;
-      --warn: #f59e0b;
-      --danger: #ef4444;
-      --info: #38bdf8;
+      --primary: #0ea5e9;
+      --primary-hover: #0284c7;
+      --nav-active-bg: rgba(14, 165, 233, 0.18);
+      --nav-active-text: #7dd3fc;
+      --badge-ok-bg: rgba(34, 197, 94, 0.16);
+      --badge-ok-text: #86efac;
+      --badge-warn-bg: rgba(245, 158, 11, 0.16);
+      --badge-warn-text: #fcd34d;
+      --badge-err-bg: rgba(239, 68, 68, 0.16);
+      --badge-err-text: #fca5a5;
+      --shadow: 0 4px 16px rgba(0, 0, 0, 0.35);
+      --modal-backdrop: rgba(0, 0, 0, 0.65);
     }
+
     * { box-sizing: border-box; }
     body {
       margin: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
-      background: radial-gradient(circle at top, #132038 0%, var(--bg) 60%);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, "Noto Sans TC", sans-serif;
+      background: var(--canvas-bg);
       color: var(--text);
       min-height: 100vh;
     }
-    header {
+
+    /* Top Header */
+    .topbar {
+      height: 58px;
+      background: var(--topbar-bg);
+      border-bottom: 1px solid var(--border);
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px;
-      padding: 16px 24px;
-      background: rgba(17, 24, 39, 0.85);
-      backdrop-filter: blur(10px);
-      border-bottom: 1px solid var(--border);
+      padding: 0 20px;
       position: sticky;
       top: 0;
-      z-index: 20;
+      z-index: 40;
     }
     .brand {
       display: flex;
       align-items: center;
       gap: 10px;
-      font-weight: 700;
+      font-weight: 750;
       font-size: 18px;
+      letter-spacing: -0.3px;
     }
-    .brand-dot {
-      width: 11px;
-      height: 11px;
+    .brand-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #1f7a96, #38bdf8);
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 800;
+      font-size: 15px;
+    }
+    .topbar-right {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .device-pill-wrap {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--card-sub-bg);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 13px;
+    }
+    .device-pill-wrap select {
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 600;
+      outline: none;
+      cursor: pointer;
+      padding: 0 4px 0 0;
+      width: auto;
+    }
+    .dot {
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
-      background: var(--accent);
-      box-shadow: 0 0 10px var(--accent);
+      background: #94a3b8;
+      display: inline-block;
     }
-    .status-bar {
+    .dot.ok { background: #10b981; box-shadow: 0 0 6px rgba(16,185,129,0.6); }
+    .dot.warn { background: #f59e0b; }
+    .dot.err { background: #ef4444; }
+
+    .icon-btn {
+      background: transparent;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      width: 34px;
+      height: 34px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      padding: 0;
+    }
+    .icon-btn:hover { background: var(--card-sub-bg); color: var(--text); }
+
+    /* App Shell Layout */
+    .shell {
+      display: flex;
+      min-height: calc(100vh - 58px);
+    }
+    .sidebar {
+      width: 236px;
+      flex-shrink: 0;
+      background: var(--sidebar-bg);
+      border-right: 1px solid var(--border);
+      padding: 18px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+    @media (max-width: 840px) {
+      .shell { flex-direction: column; }
+      .sidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border);
+        padding: 10px 12px;
+      }
+      .nav-group-label { display: none; }
+      .nav-list { display: flex; flex-wrap: wrap; gap: 4px; }
+    }
+    .nav-group { margin-bottom: 18px; }
+    .nav-group-label {
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.6px;
+      color: var(--muted);
+      padding: 0 12px;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+    }
+    .nav-item {
+      width: 100%;
       display: flex;
       align-items: center;
       gap: 10px;
-      flex-wrap: wrap;
-      font-size: 13px;
+      padding: 9px 14px;
+      border-radius: 999px;
+      border: none;
+      background: transparent;
+      color: var(--text);
+      font-size: 13.5px;
+      font-weight: 550;
+      cursor: pointer;
+      text-align: left;
+      margin-bottom: 2px;
     }
-    .pill {
+    .nav-item svg { width: 17px; height: 17px; color: var(--muted); flex-shrink: 0; }
+    .nav-item:hover { background: var(--card-sub-bg); }
+    .nav-item.active {
+      background: var(--nav-active-bg);
+      color: var(--nav-active-text);
+      font-weight: 650;
+    }
+    .nav-item.active svg { color: var(--nav-active-text); }
+
+    .content {
+      flex: 1;
+      padding: 32px 38px;
+      max-width: 1220px;
+    }
+    @media (max-width: 840px) {
+      .content { padding: 20px 16px; }
+    }
+
+    .page-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      margin-bottom: 24px;
+    }
+    .page-title h1 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -0.3px; }
+    .page-title p { margin: 4px 0 0; font-size: 13.5px; color: var(--muted); }
+
+    /* Buttons */
+    .btn {
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 999px;
+      padding: 9px 18px;
+      font-size: 13.5px;
+      font-weight: 600;
+      color: #fff;
+      background: var(--primary);
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: var(--panel-2);
+      transition: 0.15s ease;
+    }
+    .btn:hover { background: var(--primary-hover); }
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-outline {
+      background: var(--card-bg);
       border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 10px;
+      padding: 7px 13px;
+      font-size: 12.5px;
+    }
+    .btn-outline:hover { background: var(--card-sub-bg); }
+    .btn-pill-muted {
+      background: var(--card-sub-bg);
+      border: 1px solid transparent;
       color: var(--muted);
-      font-size: 12px;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12.5px;
       font-weight: 600;
     }
-    .pill.ok { color: #86efac; border-color: rgba(34,197,94,0.4); background: rgba(34,197,94,0.12); }
-    .pill.warn { color: #fcd34d; border-color: rgba(245,158,11,0.4); background: rgba(245,158,11,0.12); }
-    .pill.err { color: #fca5a5; border-color: rgba(239,68,68,0.4); background: rgba(239,68,68,0.12); }
-
-    main {
-      max-width: 1240px;
-      margin: 24px auto;
-      padding: 0 20px 48px;
+    .btn-danger {
+      background: var(--badge-err-bg);
+      color: var(--badge-err-text);
+      border: 1px solid transparent;
+      border-radius: 10px;
+      padding: 7px 13px;
+      font-size: 12.5px;
     }
-    .auth-box {
-      max-width: 460px;
-      margin: 80px auto;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 28px;
-      box-shadow: 0 20px 40px rgba(0,0,0,0.4);
-    }
-    .auth-box h2 { margin: 0 0 8px; font-size: 20px; }
-    .auth-box p { margin: 0 0 18px; color: var(--muted); font-size: 14px; line-height: 1.5; }
 
-    .grid {
+    /* Badges */
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 650;
+    }
+    .badge.ok { background: var(--badge-ok-bg); color: var(--badge-ok-text); }
+    .badge.warn { background: var(--badge-warn-bg); color: var(--badge-warn-text); }
+    .badge.err { background: var(--badge-err-bg); color: var(--badge-err-text); }
+    .badge.neutral { background: var(--card-sub-bg); color: var(--muted); border: 1px solid var(--border); }
+
+    /* GOWA Device Cards */
+    .devices-grid {
       display: grid;
-      grid-template-columns: 1.15fr 0.85fr;
-      gap: 20px;
+      grid-template-columns: repeat(auto-fill, minmax(310px, 350px));
+      gap: 18px;
     }
-    @media (max-width: 920px) {
-      .grid { grid-template-columns: 1fr; }
-    }
-    .card {
-      background: var(--panel);
+    .gowa-card {
+      background: var(--card-bg);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 20px;
-      margin-bottom: 20px;
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: visible;
+      display: flex;
+      flex-direction: column;
+      position: relative;
     }
-    .card-header {
+    .gowa-card.selected-card {
+      border-color: rgba(31, 122, 150, 0.45);
+    }
+    .gowa-card-body { padding: 18px 20px 14px; }
+    .gowa-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .avatar-circle {
+      width: 40px;
+      height: 40px;
+      border-radius: 50%;
+      background: var(--card-sub-bg);
+      border: 1px solid var(--border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .device-name { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
+    .device-phone { font-size: 12.5px; color: var(--muted); }
+    .device-meta {
+      margin-top: 14px;
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+    .gowa-card-footer {
+      border-top: 1px solid var(--border);
+      padding: 11px 18px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      margin-bottom: 16px;
+      gap: 8px;
+      background: rgba(148, 163, 184, 0.03);
+      border-bottom-left-radius: 16px;
+      border-bottom-right-radius: 16px;
     }
-    .card-header h3 {
-      margin: 0;
-      font-size: 16px;
-      font-weight: 650;
+
+    /* Card Dropdown Menu */
+    .menu-wrap { position: relative; }
+    .dropdown-menu {
+      position: absolute;
+      right: 0;
+      top: 34px;
+      width: 170px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.14);
+      padding: 5px;
+      z-index: 30;
     }
-    label {
+    .dropdown-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: none;
+      color: var(--text);
+      padding: 8px 10px;
+      font-size: 12.5px;
+      border-radius: 8px;
+      cursor: pointer;
       display: block;
-      font-size: 12px;
-      color: var(--muted);
-      margin-bottom: 6px;
     }
+    .dropdown-item:hover { background: var(--card-sub-bg); }
+    .dropdown-item.danger { color: #ef4444; }
+
+    /* Standard Panel Card */
+    .panel-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 22px;
+      box-shadow: var(--shadow);
+      margin-bottom: 20px;
+    }
+    .panel-card h3 { margin: 0 0 14px; font-size: 16px; font-weight: 700; }
+
+    label { display: block; font-size: 12.5px; font-weight: 600; color: var(--muted); margin-bottom: 6px; }
     input, select, textarea {
       width: 100%;
       padding: 9px 12px;
-      border-radius: 8px;
+      border-radius: 10px;
       border: 1px solid var(--border);
-      background: #0f172a;
+      background: var(--card-bg);
       color: var(--text);
-      font-size: 14px;
+      font-size: 13.5px;
       outline: none;
     }
-    input:focus, select:focus, textarea:focus {
-      border-color: var(--info);
+    input:focus, select:focus, textarea:focus { border-color: var(--primary); }
+    textarea { resize: vertical; min-height: 90px; font-family: inherit; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; }
+    .row > * { flex: 1; min-width: 160px; }
+
+    /* Chats 2-pane Inbox */
+    .chats-layout {
+      display: grid;
+      grid-template-columns: 300px 1fr;
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      background: var(--card-bg);
+      height: 560px;
+      overflow: hidden;
+      box-shadow: var(--shadow);
     }
-    textarea { resize: vertical; min-height: 76px; font-family: inherit; }
-
-    .row { display: flex; gap: 10px; flex-wrap: wrap; }
-    .row > * { flex: 1; min-width: 140px; }
-
-    button {
+    @media (max-width: 820px) {
+      .chats-layout { grid-template-columns: 1fr; height: auto; }
+    }
+    .chat-sidebar {
+      border-right: 1px solid var(--border);
+      overflow-y: auto;
+    }
+    .chat-list-item {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
       cursor: pointer;
-      border: 1px solid transparent;
-      border-radius: 8px;
-      padding: 9px 14px;
-      font-size: 13px;
-      font-weight: 600;
+    }
+    .chat-list-item:hover { background: var(--card-sub-bg); }
+    .chat-list-item.active { background: var(--nav-active-bg); }
+    .chat-jid { font-weight: 650; font-size: 13.5px; word-break: break-all; }
+    .chat-preview { font-size: 12px; color: var(--muted); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .chat-thread {
+      display: flex;
+      flex-direction: column;
+      height: 100%;
+    }
+    .chat-thread-header {
+      padding: 13px 18px;
+      border-bottom: 1px solid var(--border);
+      font-weight: 700;
+      font-size: 14px;
+      background: var(--card-sub-bg);
+    }
+    .chat-messages {
+      flex: 1;
+      padding: 16px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      background: var(--canvas-bg);
+    }
+    .bubble {
+      max-width: 74%;
+      padding: 9px 13px;
+      border-radius: 12px;
+      font-size: 13.5px;
+      line-height: 1.45;
+      word-break: break-word;
+    }
+    .bubble.in {
+      align-self: flex-start;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+    }
+    .bubble.out {
+      align-self: flex-end;
+      background: var(--primary);
       color: #fff;
-      background: var(--accent);
-      transition: 0.15s ease;
     }
-    button:hover { background: var(--accent-hover); }
-    button:disabled { opacity: 0.5; cursor: not-allowed; }
-    button.secondary {
-      background: var(--panel-2);
-      border-color: var(--border);
-      color: var(--text);
+    .bubble-time {
+      font-size: 10.5px;
+      opacity: 0.7;
+      margin-top: 4px;
+      text-align: right;
     }
-    button.secondary:hover { background: #273549; }
-    button.danger {
-      background: rgba(239, 68, 68, 0.16);
-      border-color: rgba(239, 68, 68, 0.4);
-      color: #fca5a5;
+    .chat-composer {
+      padding: 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      background: var(--card-bg);
     }
-    button.danger:hover { background: rgba(239, 68, 68, 0.28); }
-    button.sm { padding: 5px 10px; font-size: 12px; }
 
-    .account-list { display: flex; flex-direction: column; gap: 10px; }
-    .account-item {
+    /* Tables / Lists */
+    .table-list { display: flex; flex-direction: column; gap: 10px; }
+    .table-row {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 14px;
-      border-radius: 10px;
-      background: #0f172a;
+      padding: 14px 16px;
       border: 1px solid var(--border);
-    }
-    .account-meta { display: flex; flex-direction: column; gap: 4px; }
-    .account-title { font-weight: 650; font-size: 15px; display: flex; align-items: center; gap: 8px; }
-    .account-sub { font-size: 12px; color: var(--muted); }
-    .account-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-
-    .qr-modal {
-      margin-top: 16px;
-      padding: 18px;
       border-radius: 12px;
-      background: #0f172a;
-      border: 1px dashed var(--info);
-      text-align: center;
+      background: var(--card-sub-bg);
     }
-    .qr-canvas-wrap {
+    .code-inline {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: var(--canvas-bg);
+      border: 1px solid var(--border);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+    }
+    pre.code-block {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      background: #0f172a;
+      color: #e2e8f0;
+      padding: 14px;
+      border-radius: 12px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      overflow-x: auto;
+      margin: 6px 0 0;
+    }
+
+    /* Login Card */
+    .login-wrap {
+      min-height: calc(100vh - 58px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .login-card {
+      width: 100%;
+      max-width: 410px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 30px;
+      box-shadow: var(--shadow);
+    }
+    .login-card h2 { margin: 0 0 6px; font-size: 21px; }
+    .login-card p { margin: 0 0 20px; font-size: 13.5px; color: var(--muted); line-height: 1.5; }
+
+    /* Modal Overlay */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: var(--modal-backdrop);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 60;
+    }
+    .modal-card {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 24px;
+      box-shadow: 0 20px 50px rgba(0,0,0,0.25);
+    }
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 14px;
+    }
+    .modal-header h3 { margin: 0; font-size: 17px; }
+    .qr-wrap {
       display: inline-block;
       background: #ffffff;
       padding: 14px;
-      border-radius: 12px;
+      border: 1px solid #e2e8f0;
+      border-radius: 14px;
       margin: 10px 0;
     }
-    .log-box {
-      background: #070b14;
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 12px;
-      height: 330px;
-      overflow-y: auto;
+    .pair-code-box {
       font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-      font-size: 12px;
-      line-height: 1.55;
-    }
-    .log-entry {
-      padding: 6px 0;
-      border-bottom: 1px solid rgba(40,53,72,0.5);
-      word-break: break-all;
-    }
-    .log-time { color: var(--muted); margin-right: 8px; }
-    .log-tag { font-weight: 700; margin-right: 8px; }
-    .tag-in { color: #38bdf8; }
-    .tag-out { color: #4ade80; }
-    .tag-sys { color: #fbbf24; }
-    .hidden { display: none !important; }
-    .toast {
+      font-size: 26px;
+      font-weight: 800;
+      letter-spacing: 3px;
+      color: var(--primary);
+      background: var(--card-sub-bg);
+      border: 1px solid var(--border);
+      padding: 10px 18px;
+      border-radius: 12px;
+      display: inline-block;
       margin-top: 10px;
-      font-size: 13px;
-      color: var(--muted);
     }
+
+    .hidden { display: none !important; }
+    .toast { font-size: 13px; color: var(--muted); margin-top: 8px; }
   </style>
 </head>
-<body>
-  <header>
+<body onclick="closeAllMenus()">
+  <!-- Top Bar -->
+  <header class="topbar">
     <div class="brand">
-      <span class="brand-dot"></span>
-      <span>WS-Connector 控制台</span>
+      <span class="brand-logo">W</span>
+      <span>ws-connector</span>
     </div>
-    <div id="statusBar" class="status-bar hidden">
-      <span id="containerPill" class="pill">Container: 檢查中</span>
-      <span id="wsPill" class="pill">WS: 未連線</span>
-      <button class="secondary sm" onclick="refreshAll()">重新整理</button>
-      <button class="danger sm" onclick="logoutToken()">登出</button>
+
+    <div class="topbar-right">
+      <div id="topDeviceBar" class="device-pill-wrap hidden">
+        <span style="font-size:14px;">📱</span>
+        <span id="topDeviceDot" class="dot"></span>
+        <select id="globalDeviceSelect" onchange="selectDevice(this.value)">
+          <option value="">No device</option>
+        </select>
+      </div>
+      <span id="wsDot" class="dot hidden" title="WebSocket Status"></span>
+      <span id="topUserBadge" class="badge neutral hidden">admin</span>
+      <button class="icon-btn" onclick="toggleTheme()" title="切換淺色 / 深色模式">☀</button>
     </div>
   </header>
 
-  <!-- Unlock Screen -->
-  <div id="authSection" class="auth-box">
-    <h2>輸入 API Token 解鎖</h2>
-    <p>Token 只會儲存在你瀏覽器本地，所有 QR Code 均在瀏覽器本地繪製，不會傳送至第三方伺服器。</p>
-    <form onsubmit="handleUnlock(event)">
-      <div style="margin-bottom: 14px;">
-        <label for="tokenInput">Bearer API_TOKEN</label>
-        <input id="tokenInput" type="password" placeholder="wsa_..." required autocomplete="current-password" />
-      </div>
-      <div style="display:flex; align-items:center; justify-content:space-between; gap:10px;">
-        <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer;">
-          <input id="rememberCheck" type="checkbox" style="width:auto;" checked />
-          記住在此瀏覽器
-        </label>
-        <button type="submit" id="unlockBtn">連線解鎖</button>
-      </div>
-      <div id="authError" class="toast" style="color:#fca5a5;"></div>
-    </form>
+  <!-- Login View -->
+  <div id="loginView" class="login-wrap">
+    <div class="login-card">
+      <h2>登入內部控制台</h2>
+      <p>管理員請用 <code>admin</code> 登入；各部門或同事可使用獨立帳號登入管理所屬 WhatsApp 裝置。</p>
+      <form onsubmit="handleLogin(event)">
+        <div style="margin-bottom: 12px;">
+          <label>帳戶名稱 (Username)</label>
+          <input id="loginUser" type="text" value="admin" required autocomplete="username" />
+        </div>
+        <div style="margin-bottom: 18px;">
+          <label>密碼 (Password)</label>
+          <input id="loginPass" type="password" placeholder="輸入登入密碼" required autocomplete="current-password" />
+        </div>
+        <div style="display:flex; align-items:center; justify-content:space-between;">
+          <label style="display:flex; align-items:center; gap:6px; margin:0; cursor:pointer;">
+            <input id="rememberMe" type="checkbox" style="width:auto;" checked />
+            保持登入 7 日
+          </label>
+          <button type="submit" id="loginBtn" class="btn">登入</button>
+        </div>
+        <div id="loginErr" class="toast" style="color:#ef4444;"></div>
+      </form>
+    </div>
   </div>
 
-  <!-- Main Dashboard -->
-  <main id="appSection" class="hidden">
-    <div class="grid">
-      <!-- Left Column: Accounts & QR -->
-      <div>
-        <div class="card">
-          <div class="card-header">
-            <h3>新增 / 綁定 WhatsApp 帳號</h3>
-          </div>
-          <form onsubmit="handleAddAccount(event)">
-            <div class="row" style="margin-bottom: 12px;">
-              <div>
-                <label>帳號 ID（小寫英文/數字，例如 personal、work）</label>
-                <input id="newAccId" type="text" pattern="[a-z0-9_-]{1,32}" placeholder="personal" required />
-              </div>
-              <div>
-                <label>顯示名稱（選填）</label>
-                <input id="newAccLabel" type="text" placeholder="個人 WhatsApp" />
-              </div>
-            </div>
-            <button type="submit" id="addAccBtn">+ 建立並產生 QR Code</button>
-            <span id="addAccHint" class="toast" style="margin-left:10px;"></span>
-          </form>
-
-          <!-- QR Pairing Box -->
-          <div id="qrBox" class="qr-modal hidden">
-            <div style="display:flex; justify-content:space-between; align-items:center;">
-              <strong id="qrTitle">請用手機 WhatsApp 掃描 QR Code</strong>
-              <button class="secondary sm" onclick="closeQrBox()">關閉</button>
-            </div>
-            <p style="font-size:12px; color:var(--muted); margin:6px 0;">
-              打開手機 WhatsApp → 設定 → 已連結裝置 → 連結裝置
-            </p>
-            <div class="qr-canvas-wrap">
-              <canvas id="qrCanvas"></canvas>
-            </div>
-            <div id="qrStatusText" style="font-size:13px; color:#fcd34d;">等待 QR Code 產生中...</div>
-          </div>
+  <!-- Authenticated App Shell -->
+  <div id="appShell" class="shell hidden">
+    <!-- Left Sidebar (GOWA structure) -->
+    <aside class="sidebar">
+      <div class="nav-list">
+        <div class="nav-group">
+          <div class="nav-group-label">Overview</div>
+          <button class="nav-item active" data-page="devices" onclick="goPage('devices')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+            <span>Devices</span>
+          </button>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h3>已註冊帳號清單</h3>
-            <span id="accCount" style="font-size:12px; color:var(--muted);">0 個帳號</span>
-          </div>
-          <div id="accountList" class="account-list">
-            <div style="color:var(--muted); font-size:13px;">載入中...</div>
-          </div>
+        <div class="nav-group">
+          <div class="nav-group-label">Messaging</div>
+          <button class="nav-item" data-page="messaging" onclick="goPage('messaging')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 2L11 13"/><path d="M22 2L15 22L11 13L2 9L22 2Z"/></svg>
+            <span>Messaging</span>
+          </button>
+          <button class="nav-item" data-page="chats" onclick="goPage('chats')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+            <span>Chats</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">Directory</div>
+          <button class="nav-item" data-page="groups" onclick="goPage('groups')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            <span>Groups</span>
+          </button>
+          <button class="nav-item" data-page="accounts" onclick="goPage('accounts')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+            <span id="accountsNavLabel">Accounts</span>
+          </button>
+        </div>
+
+        <div class="nav-group">
+          <div class="nav-group-label">System</div>
+          <button class="nav-item" data-page="webhooks" onclick="goPage('webhooks')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
+            <span>Webhooks & API</span>
+          </button>
+          <button class="nav-item" data-page="settings" onclick="goPage('settings')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            <span>Settings</span>
+          </button>
         </div>
       </div>
+    </aside>
 
-      <!-- Right Column: Send Message & Live Stream -->
-      <div>
-        <div class="card">
-          <div class="card-header">
-            <h3>測試發送訊息</h3>
+    <!-- Main Content Area -->
+    <main class="content">
+      <!-- PAGE 1: DEVICES -->
+      <section id="page-devices">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Devices</h1>
+            <p id="devicesSubtitle">WhatsApp accounts connected to this server</p>
           </div>
+          <div style="display:flex; align-items:center; gap:10px;">
+            <select id="adminOwnerFilter" class="hidden" style="width:auto;" onchange="refreshAll()">
+              <option value="">All accounts</option>
+            </select>
+            <button class="btn" onclick="openAddDeviceModal()">+ Add device</button>
+          </div>
+        </div>
+        <div id="devicesGrid" class="devices-grid"></div>
+      </section>
+
+      <!-- PAGE 2: MESSAGING -->
+      <section id="page-messaging" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Messaging</h1>
+            <p>透過右上角已選取裝置發送文字、圖片/文件或 Emoji Reaction</p>
+          </div>
+        </div>
+        <div class="panel-card" style="max-width:680px;">
           <form onsubmit="handleSendMessage(event)">
-            <div class="row" style="margin-bottom: 10px;">
+            <div class="row" style="margin-bottom:14px;">
               <div>
-                <label>發送帳號</label>
-                <select id="sendAccountSelect" required>
-                  <option value="">-- 請先連線帳號 --</option>
+                <label>收件電話（連國碼，如 85291234567）或群組 JID（...@g.us）</label>
+                <input id="msgTo" type="text" placeholder="85291234567 或 120363...@g.us" required />
+              </div>
+              <div style="max-width:200px;">
+                <label>發送類型</label>
+                <select id="msgMode" onchange="toggleMsgMode()">
+                  <option value="text">文字 / 媒體訊息</option>
+                  <option value="react">Emoji Reaction</option>
                 </select>
               </div>
-              <div>
-                <label>收件人電話（含國碼，例如 85291234567）或 JID</label>
-                <input id="sendTo" type="text" placeholder="85291234567" required />
+            </div>
+
+            <div id="msgTextSection">
+              <div style="margin-bottom:14px;">
+                <label>文字內容 / 媒體 Caption</label>
+                <textarea id="msgText" placeholder="輸入要發送嘅內容..."></textarea>
+              </div>
+              <div style="margin-bottom:16px;">
+                <label>媒體檔案 URL（選填：圖片 / PDF / 影片 / 音訊直連網址）</label>
+                <input id="msgMediaUrl" type="url" placeholder="https://..." />
               </div>
             </div>
-            <div style="margin-bottom: 10px;">
-              <label>訊息內容</label>
-              <textarea id="sendText" placeholder="輸入測試訊息..."></textarea>
+
+            <div id="msgReactSection" class="hidden">
+              <div class="row" style="margin-bottom:16px;">
+                <div>
+                  <label>目標 WhatsApp Message ID</label>
+                  <input id="msgReactId" type="text" placeholder="3EB0..." />
+                </div>
+                <div style="max-width:140px;">
+                  <label>Emoji</label>
+                  <input id="msgReactEmoji" type="text" value="👍" />
+                </div>
+              </div>
             </div>
-            <div style="margin-bottom: 12px;">
-              <label>多媒體 URL（選填，圖片/文件直連網址）</label>
-              <input id="sendMediaUrl" type="url" placeholder="https://..." />
+
+            <button type="submit" id="sendMsgBtn" class="btn">Send Message</button>
+            <span id="sendMsgToast" class="toast" style="margin-left:12px;"></span>
+          </form>
+        </div>
+      </section>
+
+      <!-- PAGE 3: CHATS -->
+      <section id="page-chats" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Chats</h1>
+            <p>即時收發對話視窗（自動同步 WebSocket 新訊息與 D1 歷史紀錄）</p>
+          </div>
+          <button class="btn-outline" onclick="loadChatsList()">重新載入對話</button>
+        </div>
+
+        <div class="chats-layout">
+          <div id="chatSidebar" class="chat-sidebar">
+            <div style="padding:18px; color:var(--muted); font-size:13px;">尚無對話紀錄</div>
+          </div>
+          <div class="chat-thread">
+            <div id="chatThreadHeader" class="chat-thread-header">請在左側選擇對話</div>
+            <div id="chatMessagesBox" class="chat-messages"></div>
+            <form class="chat-composer" onsubmit="handleQuickChatReply(event)">
+              <input id="quickReplyInput" type="text" placeholder="輸入回覆訊息..." disabled />
+              <button id="quickReplyBtn" type="submit" class="btn" disabled>發送</button>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 4: GROUPS -->
+      <section id="page-groups" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Groups</h1>
+            <p>列出右上角已選取裝置所加入嘅內部 WhatsApp 群組及 JID</p>
+          </div>
+          <button class="btn-outline" onclick="loadGroupsPage()">重新讀取群組</button>
+        </div>
+        <div class="panel-card">
+          <div id="groupsContainer" class="table-list">
+            <div style="color:var(--muted); font-size:13.5px;">請確保已選取已連線（Connected）嘅裝置。</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 5: ACCOUNTS (Admin Multi-User Management / Self Profile) -->
+      <section id="page-accounts" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1 id="accountsPageTitle">Accounts</h1>
+            <p id="accountsPageDesc">管理公司內部部門或同事獨立登入帳戶、配額及專屬 API Key</p>
+          </div>
+        </div>
+
+        <!-- Admin Create User Panel -->
+        <div id="adminUsersPanel" class="hidden">
+          <div class="panel-card">
+            <h3>新增內部帳戶 (Create Account)</h3>
+            <form onsubmit="handleCreateUser(event)">
+              <div class="row" style="margin-bottom:14px;">
+                <div>
+                  <label>登入帳號（小寫英文/數字/-/_）</label>
+                  <input id="uName" type="text" pattern="[a-z0-9_-]{2,32}" placeholder="sales_hk" required />
+                </div>
+                <div>
+                  <label>部門 / 同事名稱</label>
+                  <input id="uDisplay" type="text" placeholder="香港銷售部" />
+                </div>
+                <div>
+                  <label>初始密碼（至少 6 字元）</label>
+                  <input id="uPass" type="text" minlength="6" placeholder="輸入密碼" required />
+                </div>
+                <div style="max-width:160px;">
+                  <label>裝置數量上限</label>
+                  <input id="uQuota" type="number" min="1" max="50" value="3" required />
+                </div>
+              </div>
+              <button type="submit" class="btn">+ 建立帳戶</button>
+              <span id="uCreateToast" class="toast" style="margin-left:10px;"></span>
+            </form>
+          </div>
+
+          <div class="panel-card">
+            <h3>已建立嘅內部帳戶</h3>
+            <div id="usersListBox" class="table-list"></div>
+          </div>
+        </div>
+
+        <!-- Sub-user Self Password Panel -->
+        <div id="selfPasswordPanel" class="panel-card hidden" style="max-width:460px;">
+          <h3>更改登入密碼</h3>
+          <form onsubmit="handleChangeOwnPassword(event)">
+            <div style="margin-bottom:12px;">
+              <label>現有密碼</label>
+              <input id="selfCurPw" type="password" required />
             </div>
-            <button type="submit" id="sendBtn">發送 WhatsApp 訊息</button>
-            <span id="sendFeedback" class="toast" style="margin-left:10px;"></span>
+            <div style="margin-bottom:16px;">
+              <label>新密碼（至少 6 字元）</label>
+              <input id="selfNewPw" type="password" minlength="6" required />
+            </div>
+            <button type="submit" class="btn">更新密碼</button>
+            <span id="selfPwToast" class="toast" style="margin-left:10px;"></span>
+          </form>
+        </div>
+      </section>
+
+      <!-- PAGE 6: WEBHOOKS & API -->
+      <section id="page-webhooks" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Webhooks & API</h1>
+            <p>設定已選取裝置嘅事件推送網址（如 n8n / 內部 ERP）及查閱專屬 API Key</p>
+          </div>
+        </div>
+
+        <div class="panel-card">
+          <h3 id="whCardHeading">Outbound Webhook（針對目前已選取裝置）</h3>
+          <form onsubmit="saveWebhookPage(event)">
+            <div class="row" style="margin-bottom:14px;">
+              <div>
+                <label>Webhook URL（留空即停用）</label>
+                <input id="whPageUrl" type="url" placeholder="https://n8n.company.internal/webhook/whatsapp" />
+              </div>
+              <div>
+                <label>HMAC Signing Secret（選填，產生 X-WS-Signature）</label>
+                <input id="whPageSecret" type="text" placeholder="留空代表不變更現有 Secret" />
+              </div>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <button type="submit" class="btn">Save Webhook</button>
+              <button type="button" class="btn-outline" onclick="testWebhookPage()">Send Test Ping</button>
+              <span id="whPageToast" class="toast" style="margin:0;"></span>
+            </div>
           </form>
         </div>
 
-        <div class="card">
-          <div class="card-header">
-            <h3>即時 WebSocket 事件 & 訊息紀錄</h3>
-            <div style="display:flex; gap:6px;">
-              <button class="secondary sm" onclick="loadHistoryForSelected()">載入歷史</button>
-              <button class="secondary sm" onclick="clearLogs()">清空畫面</button>
-            </div>
+        <div class="panel-card">
+          <h3>你的專屬 API Key & 接入範例</h3>
+          <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:16px;">
+            <code id="apiKeyDisplay" class="code-inline" style="font-size:13.5px; padding:7px 12px;">...</code>
+            <button class="btn-outline" onclick="copyText(currentUser?.apiKey || '')">複製 API Key</button>
+            <button id="selfRotateKeyBtn" class="btn-danger hidden" onclick="rotateMyApiKey()">重新產生 Key</button>
           </div>
-          <div id="logBox" class="log-box"></div>
+          <label>HTTP 發送訊息 (cURL)</label>
+          <pre id="apiCurlSnippet" class="code-block"></pre>
+          <div style="margin-top:14px;">
+            <label>WebSocket 即時事件串流</label>
+            <pre id="apiWsSnippet" class="code-block"></pre>
+          </div>
         </div>
+      </section>
+
+      <!-- PAGE 7: SETTINGS -->
+      <section id="page-settings" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Settings</h1>
+            <p>系統運行狀態與登入階段管理</p>
+          </div>
+        </div>
+        <div class="panel-card" style="max-width:560px;">
+          <h3>系統與容器狀態</h3>
+          <div id="settingsStatusText" style="font-size:13.5px; line-height:1.8; color:var(--muted); margin-bottom:18px;"></div>
+          <div style="display:flex; gap:10px;">
+            <button class="btn-outline" onclick="refreshAll()">重新檢查狀態</button>
+            <button class="btn-danger" onclick="logoutSession()">登出控制台 (Sign out)</button>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- MODAL 1: + Add Device -->
+  <div id="addDeviceModal" class="modal-backdrop hidden" onclick="if(event.target===this)closeAddDeviceModal()">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Add WhatsApp Device</h3>
+        <button class="icon-btn" onclick="closeAddDeviceModal()">✕</button>
+      </div>
+      <form onsubmit="submitAddDevice(event)">
+        <div style="margin-bottom:12px;">
+          <label>Device ID（小寫英文/數字/-/_，例如 sales-hk、personal）</label>
+          <input id="modalDevId" type="text" pattern="[a-z0-9_-]{1,32}" placeholder="sales-hk" required />
+        </div>
+        <div style="margin-bottom:12px;">
+          <label>Display Label（選填）</label>
+          <input id="modalDevLabel" type="text" placeholder="香港銷售部 WhatsApp" />
+        </div>
+        <div id="modalOwnerGroup" class="hidden" style="margin-bottom:16px;">
+          <label>指派給內部帳戶 (Owner)</label>
+          <select id="modalDevOwner"></select>
+        </div>
+        <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:18px;">
+          <button type="button" class="btn-outline" onclick="closeAddDeviceModal()">取消</button>
+          <button type="submit" id="modalAddBtn" class="btn">建立並開始配對</button>
+        </div>
+        <div id="modalAddToast" class="toast"></div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL 2: Pair Device (QR + 8-Digit Code) -->
+  <div id="pairModal" class="modal-backdrop hidden" onclick="if(event.target===this)closePairModal()">
+    <div class="modal-card" style="text-align:center;">
+      <div class="modal-header">
+        <h3 id="pairModalTitle">Pair Device</h3>
+        <button class="icon-btn" onclick="closePairModal()">✕</button>
+      </div>
+      <p style="font-size:12.5px; color:var(--muted); margin:0 0 8px;">
+        打開手機 WhatsApp → 設定 → 已連結裝置 → 連結裝置
+      </p>
+      <div class="qr-wrap">
+        <canvas id="qrCanvas"></canvas>
+      </div>
+      <div id="pairStatusText" style="font-size:13px; color:var(--primary); font-weight:600; margin-bottom:14px;">
+        正在等待容器回傳 QR Code...
+      </div>
+
+      <div style="border-top:1px solid var(--border); padding-top:14px; text-align:left;">
+        <label>或改用 8 位數手機配對碼（輸入連國碼電話）</label>
+        <div style="display:flex; gap:8px;">
+          <input id="pairPhoneInput" type="text" placeholder="例如 85291234567" />
+          <button type="button" class="btn-outline" style="white-space:nowrap;" onclick="requestPhonePairCode()">取得代碼</button>
+        </div>
+        <div id="pairCodeOut" style="text-align:center;"></div>
       </div>
     </div>
-  </main>
+  </div>
 
   <script>
-    let apiToken = localStorage.getItem('ws_connector_token') || sessionStorage.getItem('ws_connector_token') || '';
-    let ws = null;
-    let qrPollTimer = null;
-    let activeQrAccount = null;
+    // Theme Init
+    const savedTheme = localStorage.getItem('ws_theme') || 'light';
+    document.documentElement.setAttribute('data-theme', savedTheme);
 
-    function statusBadge(status) {
-      const map = {
-        connected: ['ok', '已連線'],
-        qr_required: ['warn', '等待掃碼'],
-        connecting: ['warn', '連線中'],
-        disconnected: ['err', '已斷線'],
-        logged_out: ['err', '已登出'],
-      };
-      const [cls, text] = map[status] || ['', status];
-      return '<span class="pill ' + cls + '">' + escapeHtml(text) + '</span>';
+    function toggleTheme() {
+      const cur = document.documentElement.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+      document.documentElement.setAttribute('data-theme', cur);
+      localStorage.setItem('ws_theme', cur);
     }
+
+    let sessionToken =
+      localStorage.getItem('ws_connector_session') ||
+      sessionStorage.getItem('ws_connector_session') ||
+      '';
+    let currentUser = null;
+    let devices = [];
+    let users = [];
+    let selectedDeviceId = localStorage.getItem('ws_selected_device') || '';
+    let activePage = 'devices';
+    let activeChatJid = '';
+    let activePairDeviceId = null;
+    let qrPollTimer = null;
+    let ws = null;
+    let lastContainerState = 'unknown';
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -391,221 +1015,351 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         .replace(/"/g, '&quot;');
     }
 
-    function appendLog(tagClass, tagText, message) {
-      const box = document.getElementById('logBox');
-      const div = document.createElement('div');
-      div.className = 'log-entry';
-      const time = new Date().toLocaleTimeString('zh-HK', { hour12: false });
-      div.innerHTML =
-        '<span class="log-time">' + time + '</span>' +
-        '<span class="log-tag ' + tagClass + '">[' + escapeHtml(tagText) + ']</span>' +
-        '<span>' + escapeHtml(message) + '</span>';
-      box.prepend(div);
+    function formatDate(ts) {
+      if (!ts) return '';
+      return new Date(ts).toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
     }
 
-    function clearLogs() {
-      document.getElementById('logBox').innerHTML = '';
+    function statusBadgeHtml(status) {
+      const map = {
+        connected: ['ok', 'Connected'],
+        qr_required: ['warn', 'Pair required'],
+        connecting: ['warn', 'Connecting'],
+        disconnected: ['err', 'Disconnected'],
+        logged_out: ['err', 'Logged out'],
+      };
+      const [cls, label] = map[status] || ['neutral', status];
+      return '<span class="badge ' + cls + '">' + escapeHtml(label) + '</span>';
+    }
+
+    async function copyText(txt) {
+      if (!txt) return;
+      await navigator.clipboard.writeText(txt);
+      alert('已複製：' + txt);
     }
 
     async function apiFetch(path, options = {}) {
       const headers = Object.assign(
-        { Authorization: 'Bearer ' + apiToken },
+        sessionToken ? { Authorization: 'Bearer ' + sessionToken } : {},
         options.body ? { 'Content-Type': 'application/json' } : {},
         options.headers || {}
       );
       const res = await fetch(path, Object.assign({}, options, { headers }));
       const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.error || ('HTTP ' + res.status));
-      }
+      if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
       return data;
     }
 
-    async function handleUnlock(e) {
+    // --- Auth ---
+
+    async function handleLogin(e) {
       e.preventDefault();
-      const input = document.getElementById('tokenInput').value.trim();
-      const remember = document.getElementById('rememberCheck').checked;
-      const errEl = document.getElementById('authError');
-      const btn = document.getElementById('unlockBtn');
+      const username = document.getElementById('loginUser').value.trim().toLowerCase();
+      const password = document.getElementById('loginPass').value;
+      const remember = document.getElementById('rememberMe').checked;
+      const btn = document.getElementById('loginBtn');
+      const errEl = document.getElementById('loginErr');
+
       errEl.textContent = '';
       btn.disabled = true;
-      btn.textContent = '驗證中...';
-
-      apiToken = input;
       try {
-        await apiFetch('/health');
-        if (remember) {
-          localStorage.setItem('ws_connector_token', apiToken);
-        } else {
-          sessionStorage.setItem('ws_connector_token', apiToken);
-        }
-        enterApp();
+        const res = await fetch('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, password }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
+
+        sessionToken = data.token;
+        currentUser = data.user;
+        if (remember) localStorage.setItem('ws_connector_session', sessionToken);
+        else sessionStorage.setItem('ws_connector_session', sessionToken);
+
+        document.getElementById('loginPass').value = '';
+        await enterApp();
       } catch (err) {
-        apiToken = '';
-        errEl.textContent = '驗證失敗：' + err.message;
+        errEl.textContent = err.message;
       } finally {
         btn.disabled = false;
-        btn.textContent = '連線解鎖';
       }
     }
 
-    function logoutToken() {
-      apiToken = '';
-      localStorage.removeItem('ws_connector_token');
-      sessionStorage.removeItem('ws_connector_token');
+    function logoutSession() {
+      sessionToken = '';
+      currentUser = null;
+      localStorage.removeItem('ws_connector_session');
+      sessionStorage.removeItem('ws_connector_session');
       if (ws) { ws.close(); ws = null; }
-      closeQrBox();
-      document.getElementById('appSection').classList.add('hidden');
-      document.getElementById('statusBar').classList.add('hidden');
-      document.getElementById('authSection').classList.remove('hidden');
+      closePairModal();
+      document.getElementById('appShell').classList.add('hidden');
+      document.getElementById('topDeviceBar').classList.add('hidden');
+      document.getElementById('wsDot').classList.add('hidden');
+      document.getElementById('topUserBadge').classList.add('hidden');
+      document.getElementById('loginView').classList.remove('hidden');
     }
 
-    function enterApp() {
-      document.getElementById('authSection').classList.add('hidden');
-      document.getElementById('appSection').classList.remove('hidden');
-      document.getElementById('statusBar').classList.remove('hidden');
-      refreshAll();
+    async function enterApp() {
+      if (!currentUser) {
+        const me = await apiFetch('/auth/me');
+        currentUser = me.user;
+      }
+
+      document.getElementById('loginView').classList.add('hidden');
+      document.getElementById('appShell').classList.remove('hidden');
+      document.getElementById('topDeviceBar').classList.remove('hidden');
+      document.getElementById('wsDot').classList.remove('hidden');
+      document.getElementById('topUserBadge').classList.remove('hidden');
+
+      const isAdmin = currentUser.role === 'admin';
+      document.getElementById('topUserBadge').textContent =
+        currentUser.username + (isAdmin ? ' · Admin' : '');
+      document.getElementById('adminOwnerFilter').classList.toggle('hidden', !isAdmin);
+      document.getElementById('modalOwnerGroup').classList.toggle('hidden', !isAdmin);
+      document.getElementById('adminUsersPanel').classList.toggle('hidden', !isAdmin);
+      document.getElementById('selfPasswordPanel').classList.toggle('hidden', isAdmin);
+      document.getElementById('selfRotateKeyBtn').classList.toggle('hidden', isAdmin);
+      document.getElementById('accountsNavLabel').textContent = isAdmin ? 'Accounts (內部帳戶)' : 'My Account';
+
+      if (isAdmin) await loadUsers();
+      await refreshAll();
+      goPage('devices');
       connectWebSocket();
     }
 
-    async function refreshAll() {
-      try {
-        const health = await apiFetch('/health');
-        const cStatus = health.containerState?.status || 'unknown';
-        const pill = document.getElementById('containerPill');
-        pill.textContent = 'Container: ' + cStatus;
-        pill.className = 'pill ' + (cStatus === 'running' || cStatus === 'healthy' ? 'ok' : 'warn');
-        renderAccounts(health.accounts || []);
-      } catch (err) {
-        appendLog('tag-sys', 'ERROR', '讀取狀態失敗: ' + err.message);
+    // --- Navigation ---
+
+    function goPage(page) {
+      activePage = page;
+      for (const p of ['devices', 'messaging', 'chats', 'groups', 'accounts', 'webhooks', 'settings']) {
+        document.getElementById('page-' + p).classList.toggle('hidden', p !== page);
       }
+      document.querySelectorAll('.nav-item').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.page === page);
+      });
+
+      if (page === 'chats') loadChatsList();
+      if (page === 'groups') loadGroupsPage();
+      if (page === 'accounts' && currentUser?.role === 'admin') loadUsers();
+      if (page === 'webhooks') syncWebhooksPage();
+      if (page === 'settings') renderSettingsPage();
     }
 
-    function renderAccounts(accounts) {
-      document.getElementById('accCount').textContent = accounts.length + ' 個帳號';
-      const list = document.getElementById('accountList');
-      const select = document.getElementById('sendAccountSelect');
-      const prevSelected = select.value;
+    function selectDevice(id) {
+      selectedDeviceId = id;
+      localStorage.setItem('ws_selected_device', id);
+      updateTopDeviceIndicator();
+      renderDevicesGrid();
+      if (activePage === 'chats') loadChatsList();
+      if (activePage === 'groups') loadGroupsPage();
+      if (activePage === 'webhooks') syncWebhooksPage();
+    }
 
-      if (accounts.length === 0) {
-        list.innerHTML = '<div style="color:var(--muted); font-size:13px;">尚未綁定任何 WhatsApp 帳號，請在上方新增。</div>';
-        select.innerHTML = '<option value="">-- 尚無帳號 --</option>';
+    function updateTopDeviceIndicator() {
+      const sel = document.getElementById('globalDeviceSelect');
+      const dot = document.getElementById('topDeviceDot');
+
+      if (devices.length === 0) {
+        sel.innerHTML = '<option value="">No devices</option>';
+        dot.className = 'dot';
+        selectedDeviceId = '';
         return;
       }
 
-      list.innerHTML = accounts.map(acc => {
-        const phone = acc.phone_number ? ('+' + acc.phone_number) : '尚未配對號碼';
-        const label = acc.label ? (' · ' + acc.label) : '';
+      if (!selectedDeviceId || !devices.some((d) => d.id === selectedDeviceId)) {
+        selectedDeviceId = devices[0].id;
+        localStorage.setItem('ws_selected_device', selectedDeviceId);
+      }
+
+      sel.innerHTML = devices
+        .map((d) => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.id) + '</option>')
+        .join('');
+      sel.value = selectedDeviceId;
+
+      const cur = devices.find((d) => d.id === selectedDeviceId);
+      dot.className = 'dot ' + (cur?.status === 'connected' ? 'ok' : cur?.status === 'connecting' || cur?.status === 'qr_required' ? 'warn' : 'err');
+    }
+
+    // --- Devices Page (GOWA Card Style) ---
+
+    async function refreshAll() {
+      try {
+        const ownerFilter =
+          currentUser?.role === 'admin'
+            ? document.getElementById('adminOwnerFilter').value
+            : '';
+        const q = ownerFilter ? ('?owner=' + encodeURIComponent(ownerFilter)) : '';
+        const health = await apiFetch('/health' + q);
+
+        lastContainerState = health.containerState?.status || 'unknown';
+        devices = health.accounts || [];
+
+        if (currentUser?.role !== 'admin' && currentUser?.maxWaAccounts) {
+          document.getElementById('devicesSubtitle').textContent =
+            'WhatsApp accounts connected (' + devices.length + ' / ' + currentUser.maxWaAccounts + ' quota used)';
+        } else {
+          document.getElementById('devicesSubtitle').textContent =
+            'WhatsApp accounts connected to this server (' + devices.length + ')';
+        }
+
+        updateTopDeviceIndicator();
+        renderDevicesGrid();
+        if (activePage === 'settings') renderSettingsPage();
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function renderDevicesGrid() {
+      const grid = document.getElementById('devicesGrid');
+      const isAdmin = currentUser?.role === 'admin';
+
+      if (devices.length === 0) {
+        grid.innerHTML =
+          '<div class="panel-card" style="grid-column: 1 / -1; text-align:center; color:var(--muted);">' +
+            '尚未建立任何 WhatsApp 裝置，請撳右上方 <strong>+ Add device</strong> 開始綁定。' +
+          '</div>';
+        return;
+      }
+
+      grid.innerHTML = devices.map((d) => {
+        const isSelected = d.id === selectedDeviceId;
+        const title = d.label || d.id;
+        const subtitle = d.phone_number ? ('+' + d.phone_number) : 'not paired yet';
+
         return (
-          '<div class="account-item">' +
-            '<div class="account-meta">' +
-              '<div class="account-title">' +
-                '<span>' + escapeHtml(acc.id + label) + '</span>' +
-                statusBadge(acc.status) +
+          '<div class="gowa-card ' + (isSelected ? 'selected-card' : '') + '">' +
+            '<div class="gowa-card-body">' +
+              '<div class="gowa-card-top">' +
+                '<div style="display:flex; gap:12px; align-items:center;">' +
+                  '<div class="avatar-circle">' +
+                    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' +
+                  '</div>' +
+                  '<div>' +
+                    '<div class="device-name">' + escapeHtml(title) + '</div>' +
+                    '<div class="device-phone">' + escapeHtml(subtitle) + '</div>' +
+                  '</div>' +
+                '</div>' +
+                statusBadgeHtml(d.status) +
               '</div>' +
-              '<div class="account-sub">' + escapeHtml(phone) + '</div>' +
+              '<div class="device-meta">' +
+                '<div>ID: ' + escapeHtml(d.id) + (isAdmin ? (' · Owner: ' + escapeHtml(d.owner_id || 'admin')) : '') + '</div>' +
+                '<div>Created ' + escapeHtml(formatDate(d.created_at)) + '</div>' +
+                (d.webhook_url ? '<div>Webhook: ' + escapeHtml(d.webhook_url) + '</div>' : '') +
+              '</div>' +
             '</div>' +
-            '<div class="account-actions">' +
-              (acc.status !== 'connected'
-                ? '<button class="secondary sm" onclick="openQrForAccount(\\'' + escapeHtml(acc.id) + '\\')">顯示 QR</button>'
-                : '') +
-              '<button class="secondary sm" onclick="reconnectAccount(\\'' + escapeHtml(acc.id) + '\\')">重連</button>' +
-              '<button class="danger sm" onclick="deleteAccount(\\'' + escapeHtml(acc.id) + '\\')">刪除/登出</button>' +
+            '<div class="gowa-card-footer">' +
+              (isSelected
+                ? '<span class="btn-pill-muted">Selected</span>'
+                : '<button class="btn-outline" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\')">Select</button>') +
+              '<div style="display:flex; align-items:center; gap:6px;">' +
+                (d.status !== 'connected'
+                  ? '<button class="btn-outline" onclick="openPairModal(\\'' + escapeHtml(d.id) + '\\')">⌗ Pair</button>'
+                  : '') +
+                '<div class="menu-wrap" onclick="event.stopPropagation()">' +
+                  '<button class="icon-btn" style="width:30px; height:30px; border-radius:8px;" onclick="toggleCardMenu(\\'' + escapeHtml(d.id) + '\\')">⋮</button>' +
+                  '<div id="menu-' + escapeHtml(d.id) + '" class="dropdown-menu hidden">' +
+                    '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'messaging\\')">發送測試訊息</button>' +
+                    '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'groups\\')">查看 WhatsApp 群組</button>' +
+                    '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'webhooks\\')">設定 Webhook</button>' +
+                    '<button class="dropdown-item" onclick="reconnectDevice(\\'' + escapeHtml(d.id) + '\\')">重新連線 (Reconnect)</button>' +
+                    '<button class="dropdown-item danger" onclick="deleteDevice(\\'' + escapeHtml(d.id) + '\\')">登出並刪除裝置</button>' +
+                  '</div>' +
+                '</div>' +
+              '</div>' +
             '</div>' +
           '</div>'
         );
       }).join('');
-
-      select.innerHTML = accounts.map(acc =>
-        '<option value="' + escapeHtml(acc.id) + '">' +
-        escapeHtml(acc.id + (acc.phone_number ? ' (+' + acc.phone_number + ')' : ' [' + acc.status + ']')) +
-        '</option>'
-      ).join('');
-
-      if (prevSelected && accounts.some(a => a.id === prevSelected)) {
-        select.value = prevSelected;
-      }
     }
 
-    async function handleAddAccount(e) {
+    function toggleCardMenu(id) {
+      closeAllMenus();
+      const el = document.getElementById('menu-' + id);
+      if (el) el.classList.toggle('hidden');
+    }
+
+    function closeAllMenus() {
+      document.querySelectorAll('.dropdown-menu').forEach((m) => m.classList.add('hidden'));
+    }
+
+    // --- Add & Pair Modals ---
+
+    function openAddDeviceModal() {
+      document.getElementById('modalDevId').value = '';
+      document.getElementById('modalDevLabel').value = '';
+      document.getElementById('modalAddToast').textContent = '';
+      document.getElementById('addDeviceModal').classList.remove('hidden');
+    }
+
+    function closeAddDeviceModal() {
+      document.getElementById('addDeviceModal').classList.add('hidden');
+    }
+
+    async function submitAddDevice(e) {
       e.preventDefault();
-      const id = document.getElementById('newAccId').value.trim().toLowerCase();
-      const label = document.getElementById('newAccLabel').value.trim();
-      const btn = document.getElementById('addAccBtn');
-      const hint = document.getElementById('addAccHint');
+      const id = document.getElementById('modalDevId').value.trim().toLowerCase();
+      const label = document.getElementById('modalDevLabel').value.trim();
+      const ownerId =
+        currentUser?.role === 'admin'
+          ? document.getElementById('modalDevOwner').value
+          : undefined;
+      const btn = document.getElementById('modalAddBtn');
+      const toast = document.getElementById('modalAddToast');
 
       btn.disabled = true;
-      hint.textContent = '正在喚醒 Container 並初始化 Baileys（首次約需 5–12 秒）...';
-      openQrBoxUI(id);
-
+      toast.textContent = '正在啟動雲端容器（首次約需 5–12 秒）...';
       try {
         await apiFetch('/accounts', {
           method: 'POST',
-          body: JSON.stringify({ id, label: label || undefined }),
+          body: JSON.stringify({ id, label: label || undefined, ownerId }),
         });
-        hint.textContent = '已啟動配對，正在等待 QR Code...';
-        document.getElementById('newAccId').value = '';
-        document.getElementById('newAccLabel').value = '';
+        selectedDeviceId = id;
+        localStorage.setItem('ws_selected_device', id);
+        closeAddDeviceModal();
         await refreshAll();
-        startQrPolling(id);
+        if (currentUser?.role === 'admin') loadUsers();
+        openPairModal(id);
       } catch (err) {
-        hint.textContent = '建立失敗：' + err.message;
+        toast.textContent = '❌ ' + err.message;
       } finally {
         btn.disabled = false;
       }
     }
 
-    function openQrBoxUI(accountId) {
-      activeQrAccount = accountId;
-      document.getElementById('qrBox').classList.remove('hidden');
-      document.getElementById('qrTitle').textContent = '掃描 QR Code 綁定帳號：' + accountId;
-      document.getElementById('qrStatusText').textContent = '正在等待 WhatsApp 伺服器回傳 QR Code...';
+    function openPairModal(deviceId) {
+      closeAllMenus();
+      activePairDeviceId = deviceId;
+      document.getElementById('pairModalTitle').textContent = 'Pair · ' + deviceId;
+      document.getElementById('pairStatusText').textContent = '正在向 WhatsApp 取得最新 QR Code...';
+      document.getElementById('pairCodeOut').innerHTML = '';
+      document.getElementById('pairModal').classList.remove('hidden');
+
       const canvas = document.getElementById('qrCanvas');
       const ctx = canvas.getContext('2d');
       canvas.width = 220;
       canvas.height = 220;
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, 220, 220);
-    }
 
-    function openQrForAccount(accountId) {
-      openQrBoxUI(accountId);
-      startQrPolling(accountId);
-    }
-
-    function closeQrBox() {
-      activeQrAccount = null;
-      if (qrPollTimer) { clearInterval(qrPollTimer); qrPollTimer = null; }
-      document.getElementById('qrBox').classList.add('hidden');
-    }
-
-    async function drawQr(qrString) {
-      const canvas = document.getElementById('qrCanvas');
-      if (window.QRCode && window.QRCode.toCanvas) {
-        await window.QRCode.toCanvas(canvas, qrString, { width: 240, margin: 1 });
-        document.getElementById('qrStatusText').textContent = '請用手機 WhatsApp 掃描上方 QR Code（每約 20 秒自動刷新）';
-      } else {
-        document.getElementById('qrStatusText').textContent = 'QR 字串：' + qrString;
-      }
-    }
-
-    function startQrPolling(accountId) {
       if (qrPollTimer) clearInterval(qrPollTimer);
       const poll = async () => {
-        if (activeQrAccount !== accountId) return;
+        if (activePairDeviceId !== deviceId) return;
         try {
-          const data = await apiFetch('/accounts/' + encodeURIComponent(accountId) + '/qr');
-          if (data.qr) {
-            await drawQr(data.qr);
-          }
+          const data = await apiFetch('/accounts/' + encodeURIComponent(deviceId) + '/qr');
+          if (data.qr) await renderQrCanvas(data.qr);
         } catch {
-          // Check if already connected
-          const health = await apiFetch('/health').catch(() => null);
-          const acc = (health?.accounts || []).find(a => a.id === accountId);
-          if (acc?.status === 'connected') {
-            document.getElementById('qrStatusText').textContent = '✅ 綁定成功！已連線。';
-            setTimeout(closeQrBox, 1800);
-            renderAccounts(health.accounts);
+          await refreshAll();
+          const d = devices.find((x) => x.id === deviceId);
+          if (d?.status === 'connected') {
+            document.getElementById('pairStatusText').textContent = '✅ 已成功配對並連線！';
+            setTimeout(closePairModal, 1400);
           }
         }
       };
@@ -613,137 +1367,497 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       qrPollTimer = setInterval(poll, 3000);
     }
 
-    async function reconnectAccount(accountId) {
-      appendLog('tag-sys', accountId, '正在觸發重連...');
-      try {
-        await apiFetch('/accounts/' + encodeURIComponent(accountId) + '/reconnect', { method: 'POST' });
-        await refreshAll();
-      } catch (err) {
-        appendLog('tag-sys', accountId, '重連失敗: ' + err.message);
+    function closePairModal() {
+      activePairDeviceId = null;
+      if (qrPollTimer) { clearInterval(qrPollTimer); qrPollTimer = null; }
+      document.getElementById('pairModal').classList.add('hidden');
+    }
+
+    async function renderQrCanvas(qrString) {
+      const canvas = document.getElementById('qrCanvas');
+      if (window.QRCode && window.QRCode.toCanvas) {
+        await window.QRCode.toCanvas(canvas, qrString, { width: 224, margin: 1 });
+        document.getElementById('pairStatusText').textContent = '請用手機 WhatsApp 掃描 QR Code';
       }
     }
 
-    async function deleteAccount(accountId) {
-      if (!confirm('確定要登出並刪除帳號 "' + accountId + '" 嗎？')) return;
+    async function requestPhonePairCode() {
+      if (!activePairDeviceId) return;
+      const phone = document.getElementById('pairPhoneInput').value.trim();
+      const out = document.getElementById('pairCodeOut');
+      if (!phone) {
+        out.innerHTML = '<div class="toast" style="color:#ef4444;">請輸入連國碼電話（如 85291234567）</div>';
+        return;
+      }
+      out.innerHTML = '<div class="toast">正在產生 8 位數配對碼...</div>';
       try {
-        await apiFetch('/accounts/' + encodeURIComponent(accountId), { method: 'DELETE' });
-        if (activeQrAccount === accountId) closeQrBox();
-        appendLog('tag-sys', accountId, '帳號已登出並移除');
+        const res = await apiFetch('/accounts/' + encodeURIComponent(activePairDeviceId) + '/pair-code', {
+          method: 'POST',
+          body: JSON.stringify({ phoneNumber: phone }),
+        });
+        out.innerHTML = '<div class="pair-code-box">' + escapeHtml(res.code) + '</div>';
+      } catch (err) {
+        out.innerHTML = '<div class="toast" style="color:#ef4444;">' + escapeHtml(err.message) + '</div>';
+      }
+    }
+
+    async function reconnectDevice(id) {
+      closeAllMenus();
+      try {
+        await apiFetch('/accounts/' + encodeURIComponent(id) + '/reconnect', { method: 'POST' });
         await refreshAll();
+      } catch (err) {
+        alert('重連失敗：' + err.message);
+      }
+    }
+
+    async function deleteDevice(id) {
+      closeAllMenus();
+      if (!confirm('確定要登出並刪除裝置 "' + id + '" 嗎？')) return;
+      try {
+        await apiFetch('/accounts/' + encodeURIComponent(id), { method: 'DELETE' });
+        await refreshAll();
+        if (currentUser?.role === 'admin') loadUsers();
       } catch (err) {
         alert('刪除失敗：' + err.message);
       }
     }
 
+    // --- Messaging Page ---
+
+    function toggleMsgMode() {
+      const mode = document.getElementById('msgMode').value;
+      document.getElementById('msgTextSection').classList.toggle('hidden', mode !== 'text');
+      document.getElementById('msgReactSection').classList.toggle('hidden', mode !== 'react');
+    }
+
     async function handleSendMessage(e) {
       e.preventDefault();
-      const accountId = document.getElementById('sendAccountSelect').value;
-      const to = document.getElementById('sendTo').value.trim();
-      const text = document.getElementById('sendText').value.trim();
-      const mediaUrl = document.getElementById('sendMediaUrl').value.trim();
-      const btn = document.getElementById('sendBtn');
-      const fb = document.getElementById('sendFeedback');
+      if (!selectedDeviceId) { alert('請先在右上角選取裝置'); return; }
+      const to = document.getElementById('msgTo').value.trim();
+      const mode = document.getElementById('msgMode').value;
+      const btn = document.getElementById('sendMsgBtn');
+      const toast = document.getElementById('sendMsgToast');
 
-      if (!accountId) { fb.textContent = '請先選擇帳號'; return; }
-      if (!text && !mediaUrl) { fb.textContent = '請輸入文字或 Media URL'; return; }
+      const payload = { to };
+      if (mode === 'react') {
+        payload.reactMessageId = document.getElementById('msgReactId').value.trim();
+        payload.reactEmoji = document.getElementById('msgReactEmoji').value.trim();
+      } else {
+        payload.text = document.getElementById('msgText').value.trim() || undefined;
+        payload.mediaUrl = document.getElementById('msgMediaUrl').value.trim() || undefined;
+      }
 
       btn.disabled = true;
-      fb.textContent = '發送中...';
+      toast.textContent = '發送中...';
       try {
-        const res = await apiFetch('/accounts/' + encodeURIComponent(accountId) + '/messages/send', {
+        const res = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/messages/send', {
           method: 'POST',
-          body: JSON.stringify({
-            to,
-            text: text || undefined,
-            mediaUrl: mediaUrl || undefined,
-          }),
+          body: JSON.stringify(payload),
         });
-        fb.textContent = '✅ 已發送 (' + (res.waMessageId || 'OK') + ')';
-        appendLog('tag-out', accountId + ' → ' + to, text || ('[Media] ' + mediaUrl));
-        document.getElementById('sendText').value = '';
+        toast.textContent = '✅ 已發送 (' + (res.waMessageId || 'OK') + ')';
+        document.getElementById('msgText').value = '';
       } catch (err) {
-        fb.textContent = '❌ ' + err.message;
+        toast.textContent = '❌ ' + err.message;
       } finally {
         btn.disabled = false;
       }
     }
 
-    async function loadHistoryForSelected() {
-      const accountId = document.getElementById('sendAccountSelect').value;
-      if (!accountId) return;
+    // --- Chats Inbox Page ---
+
+    async function loadChatsList() {
+      const sidebar = document.getElementById('chatSidebar');
+      if (!selectedDeviceId) {
+        sidebar.innerHTML = '<div style="padding:18px; color:var(--muted); font-size:13px;">尚未選取裝置</div>';
+        return;
+      }
       try {
-        const data = await apiFetch('/accounts/' + encodeURIComponent(accountId) + '/messages?limit=20');
-        const msgs = data.messages || [];
-        if (msgs.length === 0) {
-          appendLog('tag-sys', accountId, 'D1 暫無歷史訊息紀錄');
+        const data = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/chats');
+        const chats = data.chats || [];
+        if (chats.length === 0) {
+          sidebar.innerHTML = '<div style="padding:18px; color:var(--muted); font-size:13px;">此裝置暫無訊息紀錄</div>';
           return;
         }
-        for (const m of msgs.reverse()) {
-          appendLog(
-            m.direction === 'out' ? 'tag-out' : 'tag-in',
-            accountId + ' · ' + m.chat_jid,
-            (m.text || '') + (m.media_key ? ' [媒體: ' + m.media_key + ']' : '')
-          );
+        sidebar.innerHTML = chats.map((c) =>
+          '<div class="chat-list-item ' + (c.chat_jid === activeChatJid ? 'active' : '') + '" onclick="openChatThread(\\'' + escapeHtml(c.chat_jid) + '\\')">' +
+            '<div class="chat-jid">' + escapeHtml(c.chat_jid) + '</div>' +
+            '<div class="chat-preview">' + escapeHtml(c.last_text || '[媒體訊息]') + '</div>' +
+          '</div>'
+        ).join('');
+
+        if (!activeChatJid || !chats.some((c) => c.chat_jid === activeChatJid)) {
+          openChatThread(chats[0].chat_jid);
+        } else {
+          openChatThread(activeChatJid);
         }
       } catch (err) {
-        appendLog('tag-sys', 'ERROR', '讀取歷史失敗: ' + err.message);
+        sidebar.innerHTML = '<div style="padding:18px; color:#ef4444; font-size:13px;">' + escapeHtml(err.message) + '</div>';
       }
     }
 
+    async function openChatThread(chatJid) {
+      activeChatJid = chatJid;
+      document.getElementById('chatThreadHeader').textContent = selectedDeviceId + ' · ' + chatJid;
+      document.getElementById('quickReplyInput').disabled = false;
+      document.getElementById('quickReplyBtn').disabled = false;
+
+      document.querySelectorAll('.chat-list-item').forEach((el) => {
+        el.classList.toggle('active', el.querySelector('.chat-jid')?.textContent === chatJid);
+      });
+
+      const box = document.getElementById('chatMessagesBox');
+      try {
+        const data = await apiFetch(
+          '/accounts/' + encodeURIComponent(selectedDeviceId) + '/messages?chatJid=' + encodeURIComponent(chatJid) + '&limit=60'
+        );
+        const msgs = (data.messages || []).reverse();
+        box.innerHTML = msgs.map((m) =>
+          '<div class="bubble ' + (m.direction === 'out' ? 'out' : 'in') + '">' +
+            '<div>' + escapeHtml(m.text || (m.media_key ? '[附件: ' + m.media_key + ']' : '')) + '</div>' +
+            '<div class="bubble-time">' + escapeHtml(new Date(m.raw_timestamp).toLocaleTimeString('zh-HK', { hour12: false })) + '</div>' +
+          '</div>'
+        ).join('');
+        box.scrollTop = box.scrollHeight;
+      } catch (err) {
+        box.innerHTML = '<div style="color:#ef4444;">' + escapeHtml(err.message) + '</div>';
+      }
+    }
+
+    async function handleQuickChatReply(e) {
+      e.preventDefault();
+      if (!selectedDeviceId || !activeChatJid) return;
+      const input = document.getElementById('quickReplyInput');
+      const text = input.value.trim();
+      if (!text) return;
+
+      input.value = '';
+      try {
+        await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/messages/send', {
+          method: 'POST',
+          body: JSON.stringify({ to: activeChatJid, text }),
+        });
+        await openChatThread(activeChatJid);
+      } catch (err) {
+        alert('發送失敗：' + err.message);
+      }
+    }
+
+    // --- Groups Page ---
+
+    async function loadGroupsPage() {
+      const box = document.getElementById('groupsContainer');
+      if (!selectedDeviceId) {
+        box.innerHTML = '<div style="color:var(--muted);">請先選取裝置</div>';
+        return;
+      }
+      box.innerHTML = '<div style="color:var(--muted);">正在向 WhatsApp 讀取群組清單...</div>';
+      try {
+        const data = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/groups');
+        const groups = data.groups || [];
+        if (groups.length === 0) {
+          box.innerHTML = '<div style="color:var(--muted);">此號碼目前未加入任何 WhatsApp 群組。</div>';
+          return;
+        }
+        box.innerHTML = groups.map((g) =>
+          '<div class="table-row">' +
+            '<div>' +
+              '<div style="font-weight:700; font-size:14.5px;">' + escapeHtml(g.subject) + ' <span class="badge neutral">' + g.size + ' 人</span></div>' +
+              '<div style="margin-top:4px;"><code class="code-inline">' + escapeHtml(g.jid) + '</code></div>' +
+            '</div>' +
+            '<div style="display:flex; gap:8px;">' +
+              '<button class="btn-outline" onclick="copyText(\\'' + escapeHtml(g.jid) + '\\')">複製 JID</button>' +
+              '<button class="btn-outline" onclick="jumpSendToGroup(\\'' + escapeHtml(g.jid) + '\\')">發訊息到此群組</button>' +
+            '</div>' +
+          '</div>'
+        ).join('');
+      } catch (err) {
+        box.innerHTML = '<div style="color:#ef4444;">無法讀取群組（請確認裝置為 Connected）：' + escapeHtml(err.message) + '</div>';
+      }
+    }
+
+    function jumpSendToGroup(jid) {
+      goPage('messaging');
+      document.getElementById('msgTo').value = jid;
+      document.getElementById('msgText').focus();
+    }
+
+    // --- Accounts (Admin Multi-User Management) ---
+
+    async function loadUsers() {
+      try {
+        const data = await apiFetch('/users');
+        users = data.users || [];
+        syncOwnerSelects();
+        renderUsersList();
+      } catch {}
+    }
+
+    function syncOwnerSelects() {
+      if (currentUser?.role !== 'admin') return;
+      const owners = ['admin', ...users.map((u) => u.username)];
+      document.getElementById('modalDevOwner').innerHTML = owners
+        .map((o) => '<option value="' + escapeHtml(o) + '">' + escapeHtml(o) + '</option>')
+        .join('');
+
+      const filter = document.getElementById('adminOwnerFilter');
+      const prev = filter.value;
+      filter.innerHTML =
+        '<option value="">All accounts</option>' +
+        owners.map((o) => '<option value="' + escapeHtml(o) + '">Account: ' + escapeHtml(o) + '</option>').join('');
+      if (prev && owners.includes(prev)) filter.value = prev;
+    }
+
+    function renderUsersList() {
+      const box = document.getElementById('usersListBox');
+      if (users.length === 0) {
+        box.innerHTML = '<div style="color:var(--muted); font-size:13.5px;">尚未建立任何內部子帳戶。</div>';
+        return;
+      }
+      box.innerHTML = users.map((u) =>
+        '<div class="table-row">' +
+          '<div>' +
+            '<div style="font-weight:700; font-size:15px; display:flex; align-items:center; gap:8px;">' +
+              '<span>' + escapeHtml(u.username + (u.display_name ? ' · ' + u.display_name : '')) + '</span>' +
+              '<span class="badge ' + (u.active ? 'ok' : 'err') + '">' + (u.active ? 'Active' : 'Disabled') + '</span>' +
+              '<span class="badge neutral">Devices: ' + u.wa_account_count + ' / ' + u.max_wa_accounts + '</span>' +
+            '</div>' +
+            '<div style="margin-top:6px; font-size:12.5px; color:var(--muted);">' +
+              'API Key: <code class="code-inline">' + escapeHtml(u.api_key) + '</code> ' +
+              '<button class="btn-outline" style="padding:2px 8px;" onclick="copyText(\\'' + escapeHtml(u.api_key) + '\\')">複製</button>' +
+            '</div>' +
+          '</div>' +
+          '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+            '<button class="btn-outline" onclick="promptResetPw(\\'' + escapeHtml(u.username) + '\\')">重設密碼</button>' +
+            '<button class="btn-outline" onclick="promptQuota(\\'' + escapeHtml(u.username) + '\\', ' + u.max_wa_accounts + ')">改配額</button>' +
+            '<button class="btn-outline" onclick="rotateSubKey(\\'' + escapeHtml(u.username) + '\\')">換 Key</button>' +
+            '<button class="btn-outline" onclick="toggleSubActive(\\'' + escapeHtml(u.username) + '\\', ' + (!u.active) + ')">' + (u.active ? '停用' : '啟用') + '</button>' +
+            '<button class="btn-danger" onclick="deleteSubUser(\\'' + escapeHtml(u.username) + '\\')">刪除</button>' +
+          '</div>' +
+        '</div>'
+      ).join('');
+    }
+
+    async function handleCreateUser(e) {
+      e.preventDefault();
+      const username = document.getElementById('uName').value.trim().toLowerCase();
+      const displayName = document.getElementById('uDisplay').value.trim();
+      const password = document.getElementById('uPass').value;
+      const maxWaAccounts = Number(document.getElementById('uQuota').value);
+      const toast = document.getElementById('uCreateToast');
+
+      toast.textContent = '建立中...';
+      try {
+        await apiFetch('/users', {
+          method: 'POST',
+          body: JSON.stringify({ username, displayName, password, maxWaAccounts }),
+        });
+        toast.textContent = '✅ 已建立帳戶 ' + username;
+        document.getElementById('uName').value = '';
+        document.getElementById('uDisplay').value = '';
+        document.getElementById('uPass').value = '';
+        await loadUsers();
+      } catch (err) {
+        toast.textContent = '❌ ' + err.message;
+      }
+    }
+
+    async function promptResetPw(username) {
+      const pw = prompt('輸入帳戶 "' + username + '" 的新密碼（至少 6 字元）：');
+      if (!pw) return;
+      try {
+        await apiFetch('/users/' + encodeURIComponent(username), {
+          method: 'PATCH',
+          body: JSON.stringify({ password: pw }),
+        });
+        alert('已更新密碼！');
+      } catch (err) { alert(err.message); }
+    }
+
+    async function promptQuota(username, cur) {
+      const val = prompt('設定 "' + username + '" 可綁定嘅裝置上限 (1–50)：', String(cur));
+      if (!val) return;
+      try {
+        await apiFetch('/users/' + encodeURIComponent(username), {
+          method: 'PATCH',
+          body: JSON.stringify({ maxWaAccounts: Number(val) }),
+        });
+        await loadUsers();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function rotateSubKey(username) {
+      if (!confirm('重新產生 "' + username + '" 的 API Key？舊 Key 會即時失效。')) return;
+      try {
+        await apiFetch('/users/' + encodeURIComponent(username) + '/rotate-key', { method: 'POST' });
+        await loadUsers();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function toggleSubActive(username, active) {
+      try {
+        await apiFetch('/users/' + encodeURIComponent(username), {
+          method: 'PATCH',
+          body: JSON.stringify({ active }),
+        });
+        await loadUsers();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function deleteSubUser(username) {
+      if (!confirm('確定要刪除帳戶 "' + username + '" 及其名下所有 WhatsApp 裝置嗎？')) return;
+      try {
+        await apiFetch('/users/' + encodeURIComponent(username), { method: 'DELETE' });
+        await loadUsers();
+        await refreshAll();
+      } catch (err) { alert(err.message); }
+    }
+
+    async function handleChangeOwnPassword(e) {
+      e.preventDefault();
+      const currentPassword = document.getElementById('selfCurPw').value;
+      const newPassword = document.getElementById('selfNewPw').value;
+      const toast = document.getElementById('selfPwToast');
+      try {
+        await apiFetch('/auth/password', {
+          method: 'POST',
+          body: JSON.stringify({ currentPassword, newPassword }),
+        });
+        toast.textContent = '✅ 密碼已更新';
+        document.getElementById('selfCurPw').value = '';
+        document.getElementById('selfNewPw').value = '';
+      } catch (err) {
+        toast.textContent = '❌ ' + err.message;
+      }
+    }
+
+    // --- Webhooks & API Page ---
+
+    function syncWebhooksPage() {
+      const dev = devices.find((d) => d.id === selectedDeviceId);
+      document.getElementById('whCardHeading').textContent =
+        dev ? ('Outbound Webhook · 裝置：' + dev.id) : 'Outbound Webhook（請先選取裝置）';
+      document.getElementById('whPageUrl').value = dev?.webhook_url || '';
+      document.getElementById('whPageSecret').value = '';
+      document.getElementById('whPageToast').textContent = '';
+
+      const key = currentUser?.apiKey || '<YOUR_API_KEY>';
+      const devId = selectedDeviceId || 'sales-hk';
+      document.getElementById('apiKeyDisplay').textContent = key;
+      document.getElementById('apiCurlSnippet').textContent =
+        'curl -X POST "' + location.origin + '/accounts/' + devId + '/messages/send" \\\n' +
+        '  -H "Authorization: Bearer ' + key + '" \\\n' +
+        '  -H "Content-Type: application/json" \\\n' +
+        '  -d \'{"to":"85291234567","text":"Hello from internal ws-connector!"}\'';
+
+      const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+      document.getElementById('apiWsSnippet').textContent =
+        wsProto + location.host + '/ws?token=' + key;
+    }
+
+    async function saveWebhookPage(e) {
+      e.preventDefault();
+      if (!selectedDeviceId) { alert('請先建立並選取裝置'); return; }
+      const urlVal = document.getElementById('whPageUrl').value.trim();
+      const secVal = document.getElementById('whPageSecret').value;
+      const toast = document.getElementById('whPageToast');
+
+      toast.textContent = '儲存中...';
+      try {
+        const body = { webhookUrl: urlVal || null };
+        if (secVal !== '') body.webhookSecret = secVal;
+        await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/webhook', {
+          method: 'PUT',
+          body: JSON.stringify(body),
+        });
+        toast.textContent = '✅ 已儲存';
+        await refreshAll();
+      } catch (err) {
+        toast.textContent = '❌ ' + err.message;
+      }
+    }
+
+    async function testWebhookPage() {
+      if (!selectedDeviceId) return;
+      const toast = document.getElementById('whPageToast');
+      toast.textContent = '發送測試 Ping 中...';
+      try {
+        const res = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/webhook/test', {
+          method: 'POST',
+        });
+        toast.textContent = res.ok ? ('✅ 成功 (HTTP ' + res.status + ')') : ('⚠️ HTTP ' + res.status);
+      } catch (err) {
+        toast.textContent = '❌ ' + err.message;
+      }
+    }
+
+    async function rotateMyApiKey() {
+      if (!confirm('重新產生你的 API Key？舊 Key 會即時失效。')) return;
+      try {
+        const res = await apiFetch('/auth/rotate-key', { method: 'POST' });
+        currentUser.apiKey = res.apiKey;
+        syncWebhooksPage();
+      } catch (err) { alert(err.message); }
+    }
+
+    // --- Settings Page ---
+
+    function renderSettingsPage() {
+      document.getElementById('settingsStatusText').innerHTML =
+        '<div><strong>登入身分：</strong> ' + escapeHtml(currentUser?.username) + ' (' + escapeHtml(currentUser?.role) + ')</div>' +
+        '<div><strong>Cloudflare Container 狀態：</strong> ' + escapeHtml(lastContainerState) + '</div>' +
+        '<div><strong>已註冊 WhatsApp 裝置數：</strong> ' + devices.length + '</div>';
+    }
+
+    // --- Live WebSocket ---
+
     function connectWebSocket() {
       if (ws) { try { ws.close(); } catch {} }
-      if (!apiToken) return;
+      if (!sessionToken) return;
 
       const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-      const url = proto + '//' + location.host + '/ws?token=' + encodeURIComponent(apiToken);
-      const pill = document.getElementById('wsPill');
-      pill.textContent = 'WS: 連線中...';
-      pill.className = 'pill warn';
+      const dot = document.getElementById('wsDot');
+      dot.className = 'dot warn';
 
-      ws = new WebSocket(url);
-      ws.onopen = () => {
-        pill.textContent = 'WS: 即時連線中';
-        pill.className = 'pill ok';
-        appendLog('tag-sys', 'WS', '已連接即時事件串流');
-      };
+      ws = new WebSocket(proto + '//' + location.host + '/ws?token=' + encodeURIComponent(sessionToken));
+      ws.onopen = () => { dot.className = 'dot ok'; };
       ws.onmessage = async (ev) => {
         try {
           const event = JSON.parse(ev.data);
           if (event.type === 'connection.update') {
-            appendLog('tag-sys', event.accountId, '狀態更新 → ' + event.data.status);
-            if (event.data.qr && activeQrAccount === event.accountId) {
-              await drawQr(event.data.qr);
+            if (event.data.qr && activePairDeviceId === event.accountId) {
+              await renderQrCanvas(event.data.qr);
             }
-            if (event.data.status === 'connected' && activeQrAccount === event.accountId) {
-              document.getElementById('qrStatusText').textContent = '✅ 綁定成功！已連線。';
-              setTimeout(closeQrBox, 1500);
+            if (event.data.status === 'connected' && activePairDeviceId === event.accountId) {
+              document.getElementById('pairStatusText').textContent = '✅ 已成功配對並連線！';
+              setTimeout(closePairModal, 1300);
             }
-            refreshAll();
+            await refreshAll();
           } else if (event.type === 'message.received') {
-            const d = event.data;
-            appendLog(
-              'tag-in',
-              event.accountId + ' ← ' + d.senderJid,
-              (d.text || '') + (d.media ? ' [附件: ' + d.media.key + ']' : '')
-            );
-          } else if (event.type === 'message.ack') {
-            appendLog('tag-sys', event.accountId, '訊息狀態 ' + event.data.waMessageId + ' → ' + event.data.status);
+            if (activePage === 'chats' && event.accountId === selectedDeviceId) {
+              await loadChatsList();
+            }
           }
         } catch {}
       };
       ws.onclose = () => {
-        pill.textContent = 'WS: 已斷線（3秒後重連）';
-        pill.className = 'pill err';
-        if (apiToken) setTimeout(connectWebSocket, 3000);
+        dot.className = 'dot err';
+        if (sessionToken) setTimeout(connectWebSocket, 3000);
       };
     }
 
-    // Auto-unlock if saved token exists
-    if (apiToken) {
-      document.getElementById('tokenInput').value = apiToken;
-      apiFetch('/health')
-        .then(() => enterApp())
-        .catch(() => { apiToken = ''; });
+    // Auto-restore session
+    if (sessionToken) {
+      apiFetch('/auth/me')
+        .then((res) => {
+          currentUser = res.user;
+          enterApp();
+        })
+        .catch(() => {
+          sessionToken = '';
+          localStorage.removeItem('ws_connector_session');
+          sessionStorage.removeItem('ws_connector_session');
+        });
     }
   </script>
 </body>

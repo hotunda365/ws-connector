@@ -11,6 +11,7 @@ import { extractAndUploadMedia } from './media';
 import { AccountSendQueue } from './send-queue';
 import type {
 	AccountStatus,
+	GroupSummary,
 	PresenceInput,
 	SendMessageInput,
 	SendMessageResult,
@@ -287,7 +288,17 @@ export class WhatsAppManager {
 
 		return session.queue.enqueue(async () => {
 			let content: AnyMessageContent;
-			if (input.mediaUrl) {
+			if (input.reactEmoji && input.reactMessageId) {
+				content = {
+					react: {
+						text: input.reactEmoji,
+						key: {
+							remoteJid: jid,
+							id: input.reactMessageId,
+						},
+					},
+				};
+			} else if (input.mediaUrl) {
 				const mime = (input.mediaMime ?? '').toLowerCase();
 				if (mime.startsWith('image/')) {
 					content = { image: { url: input.mediaUrl }, caption: input.text };
@@ -313,6 +324,48 @@ export class WhatsAppManager {
 				waMessageId: sent?.key.id ?? undefined,
 			};
 		});
+	}
+
+	async requestPairingCode(
+		accountId: string,
+		phoneNumber: string
+	): Promise<{ ok: boolean; code?: string; error?: string }> {
+		const digits = phoneNumber.replace(/[^0-9]/g, '');
+		if (digits.length < 8) {
+			return { ok: false, error: '請輸入連國碼嘅完整電話號碼（例如 85291234567）' };
+		}
+		await this.startAccount(accountId);
+		const session = this.sessions.get(accountId);
+		if (!session?.socket) {
+			return { ok: false, error: 'Socket 尚未就緒，請稍後再試' };
+		}
+		if (session.status === 'connected') {
+			return { ok: false, error: '此帳號已經連線，無需再配對' };
+		}
+		// Give socket a brief moment to complete WebSocket handshake before requesting pairing code
+		await new Promise((r) => setTimeout(r, 1500));
+		const rawCode = await session.socket.requestPairingCode(digits);
+		const formatted =
+			rawCode.length === 8 ? `${rawCode.slice(0, 4)}-${rawCode.slice(4)}` : rawCode;
+		return { ok: true, code: formatted };
+	}
+
+	async listGroups(
+		accountId: string
+	): Promise<{ ok: boolean; groups?: GroupSummary[]; error?: string }> {
+		const session = this.sessions.get(accountId);
+		if (!session?.socket || session.status !== 'connected') {
+			return { ok: false, error: `Account "${accountId}" 尚未連線` };
+		}
+		const map = await session.socket.groupFetchAllParticipating();
+		const groups: GroupSummary[] = Object.values(map)
+			.map((g) => ({
+				jid: g.id,
+				subject: g.subject || g.id,
+				size: g.participants?.length ?? 0,
+			}))
+			.sort((a, b) => a.subject.localeCompare(b.subject));
+		return { ok: true, groups };
 	}
 
 	async sendPresence(accountId: string, input: PresenceInput): Promise<boolean> {

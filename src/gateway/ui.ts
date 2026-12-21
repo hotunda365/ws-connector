@@ -4,7 +4,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>ws-connector · WhatsApp Multi-Device Console</title>
-  <script src="https://cdn.jsdelivr.net/npm/qrcode@1.5.4/build/qrcode.min.js"></script>
   <style>
     :root {
       --topbar-bg: #ffffff;
@@ -964,7 +963,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         打開手機 WhatsApp → 設定 → 已連結裝置 → 連結裝置
       </p>
       <div class="qr-wrap">
-        <canvas id="qrCanvas"></canvas>
+        <div id="qrSvgBox" style="width:224px; height:224px; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:12px;">載入中...</div>
       </div>
       <div id="pairStatusText" style="font-size:13px; color:var(--primary); font-weight:600; margin-bottom:14px;">
         正在等待容器回傳 QR Code...
@@ -1341,19 +1340,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById('pairCodeOut').innerHTML = '';
       document.getElementById('pairModal').classList.remove('hidden');
 
-      const canvas = document.getElementById('qrCanvas');
-      const ctx = canvas.getContext('2d');
-      canvas.width = 220;
-      canvas.height = 220;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, 220, 220);
+      document.getElementById('qrSvgBox').innerHTML = '載入中...';
 
       if (qrPollTimer) clearInterval(qrPollTimer);
       const poll = async () => {
         if (activePairDeviceId !== deviceId) return;
         try {
           const data = await apiFetch('/accounts/' + encodeURIComponent(deviceId) + '/qr');
-          if (data.qr) await renderQrCanvas(data.qr);
+          if (data.svg) renderQrSvg(data.svg);
         } catch {
           await refreshAll();
           const d = devices.find((x) => x.id === deviceId);
@@ -1373,12 +1367,22 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById('pairModal').classList.add('hidden');
     }
 
-    async function renderQrCanvas(qrString) {
-      const canvas = document.getElementById('qrCanvas');
-      if (window.QRCode && window.QRCode.toCanvas) {
-        await window.QRCode.toCanvas(canvas, qrString, { width: 224, margin: 1 });
-        document.getElementById('pairStatusText').textContent = '請用手機 WhatsApp 掃描 QR Code';
+    function renderQrSvg(svgMarkup) {
+      const box = document.getElementById('qrSvgBox');
+      box.innerHTML = svgMarkup;
+      const svgEl = box.querySelector('svg');
+      if (svgEl) {
+        svgEl.setAttribute('width', '224');
+        svgEl.setAttribute('height', '224');
       }
+      document.getElementById('pairStatusText').textContent = '請用手機 WhatsApp 掃描 QR Code（約每 20 秒自動更新）';
+    }
+
+    async function refreshQrFromServer(deviceId) {
+      try {
+        const data = await apiFetch('/accounts/' + encodeURIComponent(deviceId) + '/qr');
+        if (data.svg && activePairDeviceId === deviceId) renderQrSvg(data.svg);
+      } catch {}
     }
 
     async function requestPhonePairCode() {
@@ -1827,7 +1831,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           const event = JSON.parse(ev.data);
           if (event.type === 'connection.update') {
             if (event.data.qr && activePairDeviceId === event.accountId) {
-              await renderQrCanvas(event.data.qr);
+              await refreshQrFromServer(event.accountId);
             }
             if (event.data.status === 'connected' && activePairDeviceId === event.accountId) {
               document.getElementById('pairStatusText').textContent = '✅ 已成功配對並連線！';

@@ -8,6 +8,7 @@ import {
 	verifyPassword,
 	verifySessionToken,
 } from './crypto-auth';
+import { renderSVG } from 'uqr';
 import { initDoSchema } from './do-schema';
 import type {
 	AccountRecord,
@@ -316,7 +317,12 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 					{ status: 404 }
 				);
 			}
-			return Response.json({ accountId, qr: entry.qr, updatedAt: entry.updatedAt });
+			return Response.json({
+				accountId,
+				qr: entry.qr,
+				svg: renderSVG(entry.qr, { border: 1 }),
+				updatedAt: entry.updatedAt,
+			});
 		}
 
 		const pairCodeMatch = path.match(/^\/accounts\/([^/]+)\/pair-code$/);

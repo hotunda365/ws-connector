@@ -1744,11 +1744,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       const key = currentUser?.apiKey || '<YOUR_API_KEY>';
       const devId = selectedDeviceId || 'sales-hk';
       document.getElementById('apiKeyDisplay').textContent = key;
-      document.getElementById('apiCurlSnippet').textContent =
-        'curl -X POST "' + location.origin + '/accounts/' + devId + '/messages/send" \\\n' +
-        '  -H "Authorization: Bearer ' + key + '" \\\n' +
-        '  -H "Content-Type: application/json" \\\n' +
-        '  -d \'{"to":"85291234567","text":"Hello from internal ws-connector!"}\'';
+      document.getElementById('apiCurlSnippet').textContent = [
+        'curl -X POST "' + location.origin + '/accounts/' + devId + '/messages/send" \\\\',
+        '  -H "Authorization: Bearer ' + key + '" \\\\',
+        '  -H "Content-Type: application/json" \\\\',
+        "  -d '" + JSON.stringify({ to: '85291234567', text: 'Hello from internal ws-connector!' }) + "'",
+      ].join('\\n');
 
       const wsProto = location.protocol === 'https:' ? 'wss://' : 'ws://';
       document.getElementById('apiWsSnippet').textContent =

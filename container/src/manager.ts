@@ -24,9 +24,17 @@ interface AccountSession {
 	auth: BridgeAuthStateResult | null;
 	queue: AccountSendQueue;
 	status: AccountStatus;
+	qr: string | null;
+	qrUpdatedAt: number | null;
 	reconnectAttempts: number;
 	reconnectTimer: ReturnType<typeof setTimeout> | null;
 	stopped: boolean;
+}
+
+export interface AccountQrState {
+	qr: string | null;
+	updatedAt: number | null;
+	status: AccountStatus | null;
 }
 
 const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
@@ -77,6 +85,18 @@ export class WhatsAppManager {
 		return out;
 	}
 
+	getQr(accountId: string): AccountQrState {
+		const session = this.sessions.get(accountId);
+		if (!session) {
+			return { qr: null, updatedAt: null, status: null };
+		}
+		return {
+			qr: session.qr,
+			updatedAt: session.qrUpdatedAt,
+			status: session.status,
+		};
+	}
+
 	private async emitEvent(event: ServerEvent): Promise<void> {
 		try {
 			await fetch(`${this.gatewayUrl.replace(/\/$/, '')}/internal/events`, {
@@ -100,8 +120,23 @@ export class WhatsAppManager {
 				clearTimeout(session.reconnectTimer);
 				session.reconnectTimer = null;
 			}
-			if (session.status === 'connected' || session.status === 'connecting') {
+			if (
+				session.socket &&
+				(session.status === 'connected' ||
+					session.status === 'connecting' ||
+					(session.status === 'qr_required' && session.qr))
+			) {
 				return;
+			}
+			// Clean up any stale socket before reconnecting so we never end up with
+			// two Baileys sockets emitting events for the same account.
+			if (session.socket) {
+				try {
+					session.socket.end(undefined);
+				} catch {
+					// ignore
+				}
+				session.socket = null;
 			}
 		} else {
 			session = {
@@ -110,6 +145,8 @@ export class WhatsAppManager {
 				auth: null,
 				queue: new AccountSendQueue(),
 				status: 'connecting',
+				qr: null,
+				qrUpdatedAt: null,
 				reconnectAttempts: 0,
 				reconnectTimer: null,
 				stopped: false,
@@ -123,13 +160,27 @@ export class WhatsAppManager {
 	private async connectSession(session: AccountSession): Promise<void> {
 		const { accountId } = session;
 		session.status = 'connecting';
+		session.qr = null;
+		session.qrUpdatedAt = null;
+
+		if (session.socket) {
+			try {
+				session.socket.end(undefined);
+			} catch {
+				// ignore
+			}
+			session.socket = null;
+		}
 
 		const auth = await useBridgeAuthState(accountId, this.gatewayUrl, this.internalToken);
 		session.auth = auth;
 
-		const { version } = await fetchLatestBaileysVersion();
+		const versionInfo = await fetchLatestBaileysVersion().catch((err) => {
+			logger.warn({ err, accountId }, 'Failed to fetch latest Baileys version, using bundled default');
+			return null;
+		});
 		const sock = makeWASocket({
-			version,
+			...(versionInfo ? { version: versionInfo.version } : {}),
 			auth: auth.state,
 			logger: pino({ level: 'silent' }),
 			printQRInTerminal: false,
@@ -139,6 +190,7 @@ export class WhatsAppManager {
 		session.socket = sock;
 
 		sock.ev.on('creds.update', async () => {
+			if (session.socket !== sock) return;
 			try {
 				await auth.saveCreds();
 			} catch (err) {
@@ -147,10 +199,13 @@ export class WhatsAppManager {
 		});
 
 		sock.ev.on('connection.update', async (update) => {
+			if (session.socket !== sock) return;
 			const { connection, lastDisconnect, qr } = update;
 
 			if (qr) {
 				session.status = 'qr_required';
+				session.qr = qr;
+				session.qrUpdatedAt = Date.now();
 				await this.emitEvent({
 					type: 'connection.update',
 					accountId,
@@ -161,6 +216,8 @@ export class WhatsAppManager {
 
 			if (connection === 'open') {
 				session.status = 'connected';
+				session.qr = null;
+				session.qrUpdatedAt = null;
 				session.reconnectAttempts = 0;
 				const phoneNumber = sock.user?.id?.split(':')[0];
 				logger.info({ accountId, phoneNumber }, 'WhatsApp connected');
@@ -173,6 +230,8 @@ export class WhatsAppManager {
 			}
 
 			if (connection === 'close') {
+				session.qr = null;
+				session.qrUpdatedAt = null;
 				const statusCode = (
 					lastDisconnect?.error as { output?: { statusCode?: number } } | undefined
 				)?.output?.statusCode;
@@ -214,6 +273,7 @@ export class WhatsAppManager {
 		});
 
 		sock.ev.on('messages.upsert', async ({ messages, type }) => {
+			if (session.socket !== sock) return;
 			if (type !== 'notify') return;
 			for (const msg of messages) {
 				if (!msg.message || msg.key.fromMe) continue;
@@ -256,6 +316,7 @@ export class WhatsAppManager {
 		});
 
 		sock.ev.on('messages.update', async (updates) => {
+			if (session.socket !== sock) return;
 			for (const u of updates) {
 				const statusNum = u.update.status;
 				if (!u.key.id || !u.key.remoteJid || statusNum == null) continue;
@@ -379,6 +440,8 @@ export class WhatsAppManager {
 		const session = this.sessions.get(accountId);
 		if (!session) return;
 		session.stopped = true;
+		session.qr = null;
+		session.qrUpdatedAt = null;
 		if (session.reconnectTimer) {
 			clearTimeout(session.reconnectTimer);
 			session.reconnectTimer = null;

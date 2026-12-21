@@ -54,6 +54,12 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, 200, { ok: true, accountId });
 		}
 
+		const qrMatch = path.match(/^\/internal\/accounts\/([^/]+)\/qr$/);
+		if (qrMatch && method === 'GET') {
+			const accountId = decodeURIComponent(qrMatch[1]);
+			return sendJson(res, 200, manager.getQr(accountId));
+		}
+
 		const logoutMatch = path.match(/^\/internal\/accounts\/([^/]+)\/logout$/);
 		if (logoutMatch && method === 'POST') {
 			const accountId = decodeURIComponent(logoutMatch[1]);

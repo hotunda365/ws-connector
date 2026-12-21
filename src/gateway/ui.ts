@@ -965,8 +965,11 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       <div class="qr-wrap">
         <div id="qrSvgBox" style="width:224px; height:224px; display:flex; align-items:center; justify-content:center; color:#94a3b8; font-size:12px;">載入中...</div>
       </div>
-      <div id="pairStatusText" style="font-size:13px; color:var(--primary); font-weight:600; margin-bottom:14px;">
-        正在等待容器回傳 QR Code...
+      <div style="display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap; margin-bottom:14px;">
+        <span id="pairStatusText" style="font-size:13px; color:var(--primary); font-weight:600;">
+          正在等待容器回傳 QR Code...
+        </span>
+        <button type="button" class="btn-outline" style="padding:4px 10px; font-size:12px;" onclick="reconnectPairing()">重新連線</button>
       </div>
 
       <div style="border-top:1px solid var(--border); padding-top:14px; text-align:left;">
@@ -1343,17 +1346,35 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       document.getElementById('qrSvgBox').innerHTML = '載入中...';
 
       if (qrPollTimer) clearInterval(qrPollTimer);
+      let pollFailures = 0;
       const poll = async () => {
         if (activePairDeviceId !== deviceId) return;
         try {
           const data = await apiFetch('/accounts/' + encodeURIComponent(deviceId) + '/qr');
-          if (data.svg) renderQrSvg(data.svg);
-        } catch {
+          if (data.svg) {
+            pollFailures = 0;
+            renderQrSvg(data.svg);
+          } else {
+            throw new Error('伺服器未回傳 QR Code');
+          }
+        } catch (err) {
+          pollFailures += 1;
           await refreshAll();
           const d = devices.find((x) => x.id === deviceId);
           if (d?.status === 'connected') {
             document.getElementById('pairStatusText').textContent = '✅ 已成功配對並連線！';
             setTimeout(closePairModal, 1400);
+            return;
+          }
+          if (activePairDeviceId === deviceId) {
+            const statusEl = document.getElementById('pairStatusText');
+            if (d?.status === 'logged_out') {
+              statusEl.textContent = '此裝置已登出，請先登出並刪除裝置，再重新新增配對。';
+            } else {
+              statusEl.textContent =
+                '正在等待 QR Code…' +
+                (pollFailures > 2 ? '（如持續冇反應，請撳「重新連線」）' : '');
+            }
           }
         }
       };
@@ -1369,13 +1390,33 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
     function renderQrSvg(svgMarkup) {
       const box = document.getElementById('qrSvgBox');
+      if (!svgMarkup || svgMarkup.indexOf('<svg') === -1) {
+        box.innerHTML = '<span style="color:#ef4444; font-size:12px;">QR Code 載入失敗，請撳「重新連線」</span>';
+        return;
+      }
       box.innerHTML = svgMarkup;
       const svgEl = box.querySelector('svg');
-      if (svgEl) {
-        svgEl.setAttribute('width', '224');
-        svgEl.setAttribute('height', '224');
+      if (!svgEl) {
+        box.innerHTML = '<span style="color:#ef4444; font-size:12px;">QR Code 載入失敗，請撳「重新連線」</span>';
+        return;
       }
+      svgEl.setAttribute('width', '224');
+      svgEl.setAttribute('height', '224');
       document.getElementById('pairStatusText').textContent = '請用手機 WhatsApp 掃描 QR Code（約每 20 秒自動更新）';
+    }
+
+    async function reconnectPairing() {
+      const deviceId = activePairDeviceId;
+      if (!deviceId) return;
+      const statusEl = document.getElementById('pairStatusText');
+      statusEl.textContent = '正在重新啟動配對連線...';
+      try {
+        await apiFetch('/accounts/' + encodeURIComponent(deviceId) + '/reconnect', { method: 'POST' });
+        await refreshAll();
+        statusEl.textContent = '正在重新取得 QR Code...';
+      } catch (err) {
+        statusEl.textContent = '重新連線失敗：' + err.message;
+      }
     }
 
     async function refreshQrFromServer(deviceId) {

@@ -57,6 +57,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 	enableInternet = true;
 
 	private qrCache = new Map<string, QrCacheEntry>();
+	private qrStartAttempts = new Map<string, number>();
 
 	constructor(ctx: ConstructorParameters<typeof Container<GatewayEnv>>[0], env: GatewayEnv) {
 		super(ctx, env);
@@ -158,6 +159,46 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			.exec<{ owner_id: string }>(`SELECT owner_id FROM wa_accounts WHERE id = ?`, accountId)
 			.toArray()[0];
 		return row?.owner_id ?? null;
+	}
+
+	private getAccountStatus(accountId: string): string | null {
+		const row = this.db
+			.exec<{ status: string }>(`SELECT status FROM wa_accounts WHERE id = ?`, accountId)
+			.toArray()[0];
+		return row?.status ?? null;
+	}
+
+	private async fetchContainerQr(accountId: string): Promise<QrCacheEntry | null> {
+		try {
+			const res = await this.containerFetch(
+				`http://container/internal/accounts/${encodeURIComponent(accountId)}/qr`
+			);
+			if (!res.ok) return null;
+			const data = (await res.json()) as {
+				qr?: string | null;
+				updatedAt?: number | null;
+			};
+			if (!data.qr) return null;
+			return { qr: data.qr, updatedAt: data.updatedAt ?? Date.now() };
+		} catch {
+			return null;
+		}
+	}
+
+	private buildQrResponse(accountId: string, entry: QrCacheEntry): Response {
+		try {
+			return Response.json({
+				accountId,
+				qr: entry.qr,
+				svg: renderSVG(entry.qr, { border: 1 }),
+				updatedAt: entry.updatedAt,
+			});
+		} catch (err) {
+			console.error(
+				JSON.stringify({ event: 'qr_render_failed', accountId, error: String(err) })
+			);
+			return Response.json({ error: 'QR Code 生成失敗' }, { status: 500 });
+		}
 	}
 
 	private canAccessAccount(principal: AuthPrincipal, accountId: string): boolean {
@@ -310,19 +351,59 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			if (!this.canAccessAccount(principal, accountId)) {
 				return Response.json({ error: 'Forbidden' }, { status: 403 });
 			}
-			const entry = this.qrCache.get(accountId);
-			if (!entry) {
-				return Response.json(
-					{ error: 'No QR code available (already connected or not pairing)' },
-					{ status: 404 }
-				);
+			this.renewActivityTimeout();
+
+			const cached = this.qrCache.get(accountId);
+			if (cached) {
+				return this.buildQrResponse(accountId, cached);
 			}
-			return Response.json({
-				accountId,
-				qr: entry.qr,
-				svg: renderSVG(entry.qr, { border: 1 }),
-				updatedAt: entry.updatedAt,
-			});
+
+			// The in-memory cache is lost whenever the Durable Object restarts. Ask
+			// the container for its latest QR before giving up.
+			let entry = await this.fetchContainerQr(accountId);
+
+			// If the container has no active QR either, the pairing session may have
+			// been stopped. Restart it (throttled) and briefly poll for a fresh QR.
+			const status = this.getAccountStatus(accountId);
+			if (
+				!entry &&
+				status &&
+				status !== 'connected' &&
+				status !== 'logged_out'
+			) {
+				const lastAttempt = this.qrStartAttempts.get(accountId) ?? 0;
+				if (Date.now() - lastAttempt > 5000) {
+					this.qrStartAttempts.set(accountId, Date.now());
+					try {
+						await this.containerFetch(
+							`http://container/internal/accounts/${encodeURIComponent(accountId)}/start`,
+							{ method: 'POST' }
+						);
+					} catch {
+						// container unavailable; return pending below
+					}
+					for (let i = 0; i < 4 && !entry; i++) {
+						await new Promise((r) => setTimeout(r, 600));
+						entry = await this.fetchContainerQr(accountId);
+					}
+				}
+			}
+
+			if (entry) {
+				this.qrCache.set(accountId, entry);
+				return this.buildQrResponse(accountId, entry);
+			}
+
+			return Response.json(
+				{
+					error:
+						status === 'connected'
+							? '此裝置已連線，無需掃描 QR Code'
+							: 'QR Code 尚未就緒，請稍候或按「重新連線」',
+					status: status ?? undefined,
+				},
+				{ status: 404 }
+			);
 		}
 
 		const pairCodeMatch = path.match(/^\/accounts\/([^/]+)\/pair-code$/);
@@ -1063,6 +1144,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			// Proceed to clean up state even if container wasn't running
 		}
 		this.qrCache.delete(accountId);
+		this.qrStartAttempts.delete(accountId);
 		this.db.exec(`DELETE FROM wa_auth_state WHERE account_id = ?`, accountId);
 		this.db.exec(`DELETE FROM wa_accounts WHERE id = ?`, accountId);
 		return Response.json({ accountId, deleted: true });
@@ -1312,8 +1394,10 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			const status: AccountStatus = event.data.status;
 			if (event.data.qr) {
 				this.qrCache.set(event.accountId, { qr: event.data.qr, updatedAt: Date.now() });
+				this.qrStartAttempts.delete(event.accountId);
 			} else if (status === 'connected' || status === 'logged_out') {
 				this.qrCache.delete(event.accountId);
+				this.qrStartAttempts.delete(event.accountId);
 			}
 
 			this.db.exec(

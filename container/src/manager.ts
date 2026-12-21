@@ -69,6 +69,29 @@ function normalizeJid(to: string): string {
 	return `${digits}@s.whatsapp.net`;
 }
 
+/** Turn a raw Baileys/WhatsApp error into something the dashboard can show a human. */
+function describeSendError(err: unknown): string {
+	const e = err as {
+		message?: string;
+		output?: { statusCode?: number; payload?: { statusCode?: number; error?: string; message?: string } };
+		data?: unknown;
+	};
+	const msg = e?.message ?? String(err);
+	const code = e?.output?.statusCode ?? e?.output?.payload?.statusCode ?? e?.data;
+	const detail = code ? `${msg} (${String(code)})` : msg;
+	const lower = msg.toLowerCase();
+	if (lower.includes('bad-request')) {
+		return `WhatsApp 拒絕咗呢個請求 [${detail}]：通常係收件號碼未開 WhatsApp、或者帳號被限制發送／尚未完成同步。請確認號碼連國碼（例：85291234567）`;
+	}
+	if (lower.includes('not-acceptable') || lower.includes('not-accepted')) {
+		return `WhatsApp 唔接受呢個收件人 [${detail}]：號碼可能未註冊 WhatsApp`;
+	}
+	if (lower.includes('not-authorized') || lower.includes('forbidden')) {
+		return `WhatsApp 授權失敗 [${detail}]：可能需要重新配對裝置`;
+	}
+	return detail;
+}
+
 export class WhatsAppManager {
 	private sessions = new Map<string, AccountSession>();
 
@@ -379,11 +402,27 @@ export class WhatsAppManager {
 				content = { text: input.text ?? '' };
 			}
 
-			const sent = await sock.sendMessage(jid, content);
-			return {
-				ok: true,
-				waMessageId: sent?.key.id ?? undefined,
-			};
+			try {
+				const sent = await sock.sendMessage(jid, content);
+				return {
+					ok: true,
+					waMessageId: sent?.key.id ?? undefined,
+				};
+			} catch (err) {
+				const e = err as { message?: string; data?: unknown; output?: { statusCode?: number } };
+				logger.error(
+					{
+						accountId,
+						jid,
+						message: e?.message,
+						data: e?.data,
+						statusCode: e?.output?.statusCode,
+						stack: (err as Error)?.stack,
+					},
+					'sendMessage failed'
+				);
+				return { ok: false, error: describeSendError(err) };
+			}
 		});
 	}
 

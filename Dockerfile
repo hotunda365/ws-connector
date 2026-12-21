@@ -3,11 +3,11 @@ FROM node:20-slim AS base
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git && rm -rf /var/lib/apt/lists/*
 
 # Preserve relative layout so ../../src/shared/types resolves identically locally and in Docker
-COPY container/package.json ./container/package.json
-RUN npm --prefix container install --omit=dev
+COPY container/package.json container/package-lock.json ./container/
+RUN npm --prefix container ci --omit=dev
 
 COPY src/shared ./src/shared
 COPY container/tsconfig.json ./container/tsconfig.json

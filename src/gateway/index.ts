@@ -1,4 +1,5 @@
 import { WhatsAppHub, type GatewayEnv } from './hub';
+import { DASHBOARD_HTML } from './ui';
 
 export { WhatsAppHub };
 
@@ -26,6 +27,21 @@ export default {
 	async fetch(request: Request, env: GatewayEnv): Promise<Response> {
 		const url = new URL(request.url);
 		const path = url.pathname;
+
+		// 0. Web Dashboard UI shell (authenticates API/WS calls client-side with Bearer token)
+		if (request.method === 'GET' && (path === '/' || path === '/ui')) {
+			return new Response(DASHBOARD_HTML, {
+				headers: {
+					'Content-Type': 'text/html; charset=utf-8',
+					'Cache-Control': 'no-store',
+					'X-Frame-Options': 'DENY',
+					'X-Content-Type-Options': 'nosniff',
+				},
+			});
+		}
+		if (request.method === 'GET' && path === '/favicon.ico') {
+			return new Response(null, { status: 204 });
+		}
 
 		// 1. Internal bridge routes (Container -> Worker/DO/R2)
 		if (path.startsWith('/internal/')) {

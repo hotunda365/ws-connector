@@ -1,0 +1,72 @@
+/**
+ * Wrangler configuration for ws-connector
+ * Pure Cloudflare Stack: Worker + Durable Object (SQLite) + Container + D1 + R2
+ */
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "ws-connector",
+	"account_id": "eb8f0b8f3e35faf4dd3548c9342be8b2",
+	"main": "src/gateway/index.ts",
+	"compatibility_date": "2026-12-16",
+	"compatibility_flags": [
+		"nodejs_compat",
+		"global_fetch_strictly_public"
+	],
+	"observability": {
+		"enabled": true,
+		"traces": {
+			"enabled": true
+		}
+	},
+	"upload_source_maps": true,
+	"containers": [
+		{
+			"class_name": "WhatsAppHub",
+			"image": "./Dockerfile",
+			"instance_type": "lite",
+			"max_instances": 1
+		}
+	],
+	"durable_objects": {
+		"bindings": [
+			{
+				"name": "WHATSAPP_HUB",
+				"class_name": "WhatsAppHub"
+			}
+		]
+	},
+	"migrations": [
+		{
+			"tag": "v1",
+			"new_sqlite_classes": [
+				"WhatsAppHub"
+			]
+		}
+	],
+	"d1_databases": [
+		{
+			"binding": "DB",
+			"database_name": "ws-connector-db",
+			"database_id": "d7a11295-b1e9-485b-a380-ba19e0efb4f3",
+			"migrations_dir": "migrations"
+		}
+	],
+	"r2_buckets": [
+		{
+			"binding": "MEDIA_BUCKET",
+			// Run `npx wrangler r2 bucket create ws-connector-media` before deploying
+			"bucket_name": "ws-connector-media"
+		}
+	],
+	"triggers": {
+		"crons": [
+			"*/2 * * * *"
+		]
+	},
+	"vars": {
+		"GATEWAY_PUBLIC_URL": "https://ws-connector.hontunda.workers.dev"
+	}
+	// Secrets (set via `npx wrangler secret put <NAME>`):
+	// - API_TOKEN: Bearer token for your external apps / AI agents
+	// - INTERNAL_TOKEN: Shared secret between Worker/DO and the Container
+}

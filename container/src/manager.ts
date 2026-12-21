@@ -1,0 +1,341 @@
+import makeWASocket, {
+	DisconnectReason,
+	fetchLatestBaileysVersion,
+	type AnyMessageContent,
+	type WAMessage,
+	type WASocket,
+} from '@whiskeysockets/baileys';
+import pino from 'pino';
+import { useBridgeAuthState, type BridgeAuthStateResult } from './auth-bridge';
+import { extractAndUploadMedia } from './media';
+import { AccountSendQueue } from './send-queue';
+import type {
+	AccountStatus,
+	PresenceInput,
+	SendMessageInput,
+	SendMessageResult,
+	ServerEvent,
+} from '../../src/shared/types';
+
+interface AccountSession {
+	accountId: string;
+	socket: WASocket | null;
+	auth: BridgeAuthStateResult | null;
+	queue: AccountSendQueue;
+	status: AccountStatus;
+	reconnectAttempts: number;
+	reconnectTimer: ReturnType<typeof setTimeout> | null;
+	stopped: boolean;
+}
+
+const logger = pino({ level: process.env.LOG_LEVEL ?? 'info' });
+
+function extractText(msg: WAMessage): string | null {
+	const m = msg.message;
+	if (!m) return null;
+	return (
+		m.conversation ??
+		m.extendedTextMessage?.text ??
+		m.imageMessage?.caption ??
+		m.videoMessage?.caption ??
+		m.documentMessage?.caption ??
+		null
+	);
+}
+
+function extractQuotedId(msg: WAMessage): string | null {
+	const m = msg.message;
+	if (!m) return null;
+	return (
+		m.extendedTextMessage?.contextInfo?.stanzaId ??
+		m.imageMessage?.contextInfo?.stanzaId ??
+		m.videoMessage?.contextInfo?.stanzaId ??
+		null
+	);
+}
+
+function normalizeJid(to: string): string {
+	if (to.includes('@')) return to;
+	const digits = to.replace(/[^0-9]/g, '');
+	return `${digits}@s.whatsapp.net`;
+}
+
+export class WhatsAppManager {
+	private sessions = new Map<string, AccountSession>();
+
+	constructor(
+		private readonly gatewayUrl: string,
+		private readonly internalToken: string
+	) {}
+
+	getStatusSummary(): Record<string, AccountStatus> {
+		const out: Record<string, AccountStatus> = {};
+		for (const [id, session] of this.sessions.entries()) {
+			out[id] = session.status;
+		}
+		return out;
+	}
+
+	private async emitEvent(event: ServerEvent): Promise<void> {
+		try {
+			await fetch(`${this.gatewayUrl.replace(/\/$/, '')}/internal/events`, {
+				method: 'POST',
+				headers: {
+					Authorization: `Bearer ${this.internalToken}`,
+					'Content-Type': 'application/json',
+				},
+				body: JSON.stringify(event),
+			});
+		} catch (err) {
+			logger.error({ err, eventType: event.type }, 'Failed to emit event to gateway');
+		}
+	}
+
+	async startAccount(accountId: string): Promise<void> {
+		let session = this.sessions.get(accountId);
+		if (session) {
+			session.stopped = false;
+			if (session.reconnectTimer) {
+				clearTimeout(session.reconnectTimer);
+				session.reconnectTimer = null;
+			}
+			if (session.status === 'connected' || session.status === 'connecting') {
+				return;
+			}
+		} else {
+			session = {
+				accountId,
+				socket: null,
+				auth: null,
+				queue: new AccountSendQueue(),
+				status: 'connecting',
+				reconnectAttempts: 0,
+				reconnectTimer: null,
+				stopped: false,
+			};
+			this.sessions.set(accountId, session);
+		}
+
+		await this.connectSession(session);
+	}
+
+	private async connectSession(session: AccountSession): Promise<void> {
+		const { accountId } = session;
+		session.status = 'connecting';
+
+		const auth = await useBridgeAuthState(accountId, this.gatewayUrl, this.internalToken);
+		session.auth = auth;
+
+		const { version } = await fetchLatestBaileysVersion();
+		const sock = makeWASocket({
+			version,
+			auth: auth.state,
+			logger: pino({ level: 'silent' }),
+			printQRInTerminal: false,
+			browser: ['WS-Connector', 'Chrome', '1.0.0'],
+			markOnlineOnConnect: false,
+		});
+		session.socket = sock;
+
+		sock.ev.on('creds.update', async () => {
+			try {
+				await auth.saveCreds();
+			} catch (err) {
+				logger.error({ err, accountId }, 'Failed to persist creds');
+			}
+		});
+
+		sock.ev.on('connection.update', async (update) => {
+			const { connection, lastDisconnect, qr } = update;
+
+			if (qr) {
+				session.status = 'qr_required';
+				await this.emitEvent({
+					type: 'connection.update',
+					accountId,
+					timestamp: Date.now(),
+					data: { status: 'qr_required', qr },
+				});
+			}
+
+			if (connection === 'open') {
+				session.status = 'connected';
+				session.reconnectAttempts = 0;
+				const phoneNumber = sock.user?.id?.split(':')[0];
+				logger.info({ accountId, phoneNumber }, 'WhatsApp connected');
+				await this.emitEvent({
+					type: 'connection.update',
+					accountId,
+					timestamp: Date.now(),
+					data: { status: 'connected', phoneNumber },
+				});
+			}
+
+			if (connection === 'close') {
+				const statusCode = (
+					lastDisconnect?.error as { output?: { statusCode?: number } } | undefined
+				)?.output?.statusCode;
+				const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+
+				if (session.stopped || isLoggedOut) {
+					session.status = isLoggedOut ? 'logged_out' : 'disconnected';
+					logger.warn({ accountId, statusCode }, 'WhatsApp session closed permanently');
+					await this.emitEvent({
+						type: 'connection.update',
+						accountId,
+						timestamp: Date.now(),
+						data: {
+							status: session.status,
+							reason: isLoggedOut ? 'logged_out' : `closed_${statusCode ?? 'unknown'}`,
+						},
+					});
+					return;
+				}
+
+				session.status = 'disconnected';
+				await this.emitEvent({
+					type: 'connection.update',
+					accountId,
+					timestamp: Date.now(),
+					data: { status: 'disconnected', reason: `code_${statusCode ?? 'unknown'}` },
+				});
+
+				// Exponential backoff: 1s, 2s, 4s, ... max 30s
+				const delayMs = Math.min(1000 * 2 ** session.reconnectAttempts, 30_000);
+				session.reconnectAttempts += 1;
+				logger.info({ accountId, delayMs, statusCode }, 'Scheduling WhatsApp reconnect');
+				session.reconnectTimer = setTimeout(() => {
+					if (!session.stopped) {
+						void this.connectSession(session);
+					}
+				}, delayMs);
+			}
+		});
+
+		sock.ev.on('messages.upsert', async ({ messages, type }) => {
+			if (type !== 'notify') return;
+			for (const msg of messages) {
+				if (!msg.message || msg.key.fromMe) continue;
+				const chatJid = msg.key.remoteJid ?? '';
+				if (!chatJid || chatJid === 'status@broadcast') continue;
+
+				let media = null;
+				try {
+					media = await extractAndUploadMedia(
+						accountId,
+						msg,
+						this.gatewayUrl,
+						this.internalToken
+					);
+				} catch (err) {
+					logger.error({ err, accountId, msgId: msg.key.id }, 'Media offload failed');
+				}
+
+				const ts =
+					typeof msg.messageTimestamp === 'number'
+						? msg.messageTimestamp * 1000
+						: Number(msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000;
+
+				await this.emitEvent({
+					type: 'message.received',
+					accountId,
+					timestamp: Date.now(),
+					data: {
+						id: msg.key.id ?? `${Date.now()}`,
+						chatJid,
+						senderJid: msg.key.participant ?? chatJid,
+						isGroup: chatJid.endsWith('@g.us'),
+						text: extractText(msg),
+						media,
+						quotedId: extractQuotedId(msg),
+						rawTimestamp: ts,
+					},
+				});
+			}
+		});
+
+		sock.ev.on('messages.update', async (updates) => {
+			for (const u of updates) {
+				const statusNum = u.update.status;
+				if (!u.key.id || !u.key.remoteJid || statusNum == null) continue;
+				const mapped =
+					statusNum >= 4 ? 'read' : statusNum === 3 ? 'delivered' : statusNum === 2 ? 'sent' : null;
+				if (!mapped) continue;
+
+				await this.emitEvent({
+					type: 'message.ack',
+					accountId,
+					timestamp: Date.now(),
+					data: {
+						waMessageId: u.key.id,
+						chatJid: u.key.remoteJid,
+						status: mapped,
+					},
+				});
+			}
+		});
+	}
+
+	async sendMessage(accountId: string, input: SendMessageInput): Promise<SendMessageResult> {
+		const session = this.sessions.get(accountId);
+		if (!session || !session.socket || session.status !== 'connected') {
+			return { ok: false, error: `Account "${accountId}" is not connected` };
+		}
+
+		const sock = session.socket;
+		const jid = normalizeJid(input.to);
+
+		return session.queue.enqueue(async () => {
+			let content: AnyMessageContent;
+			if (input.mediaUrl) {
+				const mime = (input.mediaMime ?? '').toLowerCase();
+				if (mime.startsWith('image/')) {
+					content = { image: { url: input.mediaUrl }, caption: input.text };
+				} else if (mime.startsWith('video/')) {
+					content = { video: { url: input.mediaUrl }, caption: input.text };
+				} else if (mime.startsWith('audio/')) {
+					content = { audio: { url: input.mediaUrl }, mimetype: mime };
+				} else {
+					content = {
+						document: { url: input.mediaUrl },
+						mimetype: mime || 'application/octet-stream',
+						fileName: 'attachment',
+						caption: input.text,
+					};
+				}
+			} else {
+				content = { text: input.text ?? '' };
+			}
+
+			const sent = await sock.sendMessage(jid, content);
+			return {
+				ok: true,
+				waMessageId: sent?.key.id ?? undefined,
+			};
+		});
+	}
+
+	async sendPresence(accountId: string, input: PresenceInput): Promise<boolean> {
+		const session = this.sessions.get(accountId);
+		if (!session?.socket || session.status !== 'connected') return false;
+		await session.socket.sendPresenceUpdate(input.presence, normalizeJid(input.chatJid));
+		return true;
+	}
+
+	async logoutAccount(accountId: string): Promise<void> {
+		const session = this.sessions.get(accountId);
+		if (!session) return;
+		session.stopped = true;
+		if (session.reconnectTimer) {
+			clearTimeout(session.reconnectTimer);
+			session.reconnectTimer = null;
+		}
+		try {
+			await session.socket?.logout();
+		} catch {
+			session.socket?.end(undefined);
+		}
+		await session.auth?.clearState();
+		this.sessions.delete(accountId);
+	}
+}

@@ -1137,11 +1137,16 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private async handleHealth(principal: AuthPrincipal, url: URL): Promise<Response> {
 		const state = await this.getState();
-		let containerHealth: unknown = null;
+		let containerHealth: { ok?: boolean; accounts?: Record<string, AccountStatus>; reachable?: boolean } | null = null;
 		if (state.status === 'running' || state.status === 'healthy') {
 			try {
 				const res = await this.containerFetch('http://container/internal/ping');
-				if (res.ok) containerHealth = await res.json();
+				if (res.ok) {
+					containerHealth = (await res.json()) as {
+						ok?: boolean;
+						accounts?: Record<string, AccountStatus>;
+					};
+				}
 			} catch {
 				containerHealth = { reachable: false };
 			}
@@ -1151,7 +1156,21 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				? url.searchParams.get('owner')?.trim() || undefined
 				: principal.username;
 
-		const accounts = await this.enrichAccountsWithStats(this.listAccounts(ownerFilter));
+		let accounts = await this.enrichAccountsWithStats(this.listAccounts(ownerFilter));
+
+		// Reconcile stale DO SQLite status against live Container session status
+		if (containerHealth?.ok && containerHealth.accounts) {
+			const liveMap = containerHealth.accounts;
+			accounts = accounts.map((acc) => {
+				const liveStatus: AccountStatus =
+					liveMap[acc.id] ?? (acc.status === 'logged_out' ? 'logged_out' : 'disconnected');
+				if (liveStatus !== acc.status) {
+					this.db.exec(`UPDATE wa_accounts SET status = ? WHERE id = ?`, liveStatus, acc.id);
+					return { ...acc, status: liveStatus };
+				}
+				return acc;
+			});
+		}
 
 		return Response.json({
 			ok: true,

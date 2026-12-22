@@ -1432,6 +1432,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         await apiFetch('/accounts/' + encodeURIComponent(id) + '/contacts/sync', { method: 'POST' });
         await refreshAll();
       } catch (err) {
+        await refreshAll();
         alert('同步失敗：' + err.message);
       }
     }

@@ -118,6 +118,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       padding: 0 4px 0 0;
       width: auto;
     }
+    .sel-account {
+      font-size: 12.5px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+    .sel-account b {
+      color: var(--text);
+      font-weight: 600;
+    }
     .dot {
       width: 8px;
       height: 8px;
@@ -740,6 +749,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="page-title">
             <h1>Messaging</h1>
             <p>透過右上角已選取裝置發送文字、圖片/文件或 Emoji Reaction</p>
+            <p class="sel-account" data-sel-account></p>
           </div>
         </div>
         <div class="panel-card" style="max-width:680px;">
@@ -794,6 +804,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="page-title">
             <h1>Chats</h1>
             <p>即時收發對話視窗（自動同步 WebSocket 新訊息與 D1 歷史紀錄）</p>
+            <p class="sel-account" data-sel-account></p>
           </div>
           <button class="btn-outline" onclick="loadChatsList()">重新載入對話</button>
         </div>
@@ -819,6 +830,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="page-title">
             <h1>Contacts</h1>
             <p>自動同步已連線 WhatsApp 裝置嘅聯絡人清單、大頭貼與 LID 映射</p>
+            <p class="sel-account" data-sel-account></p>
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
             <input id="contactSearchInput" type="text" placeholder="搜尋名稱或電話..." style="width:210px;" oninput="loadContactsPage()" />
@@ -839,6 +851,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           <div class="page-title">
             <h1>Groups</h1>
             <p>列出右上角已選取裝置所加入嘅內部 WhatsApp 群組及 JID</p>
+            <p class="sel-account" data-sel-account></p>
           </div>
           <button class="btn-outline" onclick="loadGroupsPage()">重新讀取群組</button>
         </div>
@@ -1219,6 +1232,20 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       if (activePage === 'webhooks') syncWebhooksPage();
     }
 
+    function deviceDisplayLabel(id) {
+      const d = devices.find((x) => x.id === id);
+      if (!d) return id || '';
+      const nm = d.label || d.wa_name || d.id;
+      return d.phone_number ? (nm + ' · +' + d.phone_number) : nm;
+    }
+
+    function updateSelectedAccountLabels() {
+      const txt = selectedDeviceId ? deviceDisplayLabel(selectedDeviceId) : '未選取裝置';
+      document.querySelectorAll('[data-sel-account]').forEach((el) => {
+        el.innerHTML = '目前 WhatsApp 帳號：<b>' + escapeHtml(txt) + '</b>';
+      });
+    }
+
     function updateTopDeviceIndicator() {
       const sel = document.getElementById('globalDeviceSelect');
       const dot = document.getElementById('topDeviceDot');
@@ -1227,6 +1254,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         sel.innerHTML = '<option value="">No devices</option>';
         dot.className = 'dot';
         selectedDeviceId = '';
+        updateSelectedAccountLabels();
         return;
       }
 
@@ -1236,12 +1264,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       }
 
       sel.innerHTML = devices
-        .map((d) => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(d.id) + '</option>')
+        .map((d) => '<option value="' + escapeHtml(d.id) + '">' + escapeHtml(deviceDisplayLabel(d.id)) + '</option>')
         .join('');
       sel.value = selectedDeviceId;
 
       const cur = devices.find((d) => d.id === selectedDeviceId);
       dot.className = 'dot ' + (cur?.status === 'connected' ? 'ok' : cur?.status === 'connecting' || cur?.status === 'qr_required' ? 'warn' : 'err');
+      updateSelectedAccountLabels();
     }
 
     // --- Devices Page (GOWA Card Style) ---
@@ -1677,8 +1706,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       activeChatJid = chatJid;
       const friendly = chatNamesMap[chatJid];
       const headerLabel = friendly
-        ? (selectedDeviceId + ' · ' + friendly + ' (' + formatChatSub(chatJid) + ')')
-        : (selectedDeviceId + ' · ' + formatChatTitle(chatJid, null));
+        ? (deviceDisplayLabel(selectedDeviceId) + ' · ' + friendly + ' (' + formatChatSub(chatJid) + ')')
+        : (deviceDisplayLabel(selectedDeviceId) + ' · ' + formatChatTitle(chatJid, null));
       document.getElementById('chatThreadHeader').textContent = headerLabel;
       document.getElementById('quickReplyInput').disabled = false;
       document.getElementById('quickReplyBtn').disabled = false;

@@ -1,6 +1,7 @@
 import { timingSafeEqual } from './crypto-auth';
 import { WhatsAppHub, type GatewayEnv } from './hub';
 import { DASHBOARD_HTML } from './ui';
+import { APP_VERSION } from '../version';
 
 export { WhatsAppHub };
 
@@ -22,7 +23,12 @@ export default {
 
 		// 0. Web Dashboard UI shell
 		if (request.method === 'GET' && (path === '/' || path === '/ui')) {
-			return new Response(DASHBOARD_HTML, {
+			const meta = env.CF_VERSION_METADATA;
+			const html = DASHBOARD_HTML.replaceAll('__APP_VERSION__', APP_VERSION)
+				.replaceAll('__BUILD_TAG__', meta?.tag || '—')
+				.replaceAll('__BUILD_ID__', meta?.id || '—')
+				.replaceAll('__BUILD_TIME__', meta?.timestamp || '—');
+			return new Response(html, {
 				headers: {
 					'Content-Type': 'text/html; charset=utf-8',
 					'Cache-Control': 'no-store',

@@ -1075,8 +1075,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     let qrPollTimer = null;
     let ws = null;
     let lastContainerState = 'unknown';
-    let lastVersion = null;
-    let lastAppVersion = null;
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -1287,8 +1285,6 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         const health = await apiFetch('/health' + q);
 
         lastContainerState = health.containerState?.status || 'unknown';
-        lastVersion = health.version || null;
-        lastAppVersion = health.appVersion || null;
         devices = health.accounts || [];
 
         if (currentUser?.role !== 'admin' && currentUser?.maxWaAccounts) {
@@ -2082,16 +2078,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     // --- Settings Page ---
 
     function renderSettingsPage() {
-      const v = lastVersion;
-      const appVer = lastAppVersion ? ('v' + escapeHtml(lastAppVersion)) : '—';
-      const commit = v?.tag ? escapeHtml(v.tag) : '—';
-      const deployed = v?.timestamp ? escapeHtml(formatDate(v.timestamp)) : '—';
       document.getElementById('settingsStatusText').innerHTML =
         '<div><strong>登入身分：</strong> ' + escapeHtml(currentUser?.username) + ' (' + escapeHtml(currentUser?.role) + ')</div>' +
         '<div><strong>Cloudflare Container 狀態：</strong> ' + escapeHtml(lastContainerState) + '</div>' +
         '<div><strong>已註冊 WhatsApp 裝置數：</strong> ' + devices.length + '</div>' +
-        '<div><strong>版本 (Version)：</strong> <code class="code-inline">' + appVer + '</code> · commit <code class="code-inline">' + commit + '</code></div>' +
-        '<div style="font-size:12px; opacity:.75;"><strong>Worker version ID：</strong> ' + (v?.id ? escapeHtml(v.id) : '—') + ' · 部署 ' + deployed + '</div>';
+        '<div><strong>版本 (Version)：</strong> <code class="code-inline">v__APP_VERSION__</code> · commit <code class="code-inline">__BUILD_TAG__</code></div>' +
+        '<div style="font-size:12px; opacity:.75;"><strong>Worker version ID：</strong> __BUILD_ID__ · 部署 __BUILD_TIME__</div>';
     }
 
     // --- Live WebSocket ---

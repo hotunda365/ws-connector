@@ -1004,6 +1004,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     let selectedDeviceId = localStorage.getItem('ws_selected_device') || '';
     let activePage = 'devices';
     let activeChatJid = '';
+    let chatNamesMap = {};
     let activePairDeviceId = null;
     let qrPollTimer = null;
     let ws = null;
@@ -1511,6 +1512,21 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
     // --- Chats Inbox Page ---
 
+    function formatChatTitle(jid, name) {
+      if (name) return name;
+      if (!jid) return '';
+      if (jid.endsWith('@s.whatsapp.net')) return '+' + jid.split('@')[0];
+      return jid;
+    }
+
+    function formatChatSub(jid) {
+      if (!jid) return '';
+      if (jid.endsWith('@s.whatsapp.net')) return '+' + jid.split('@')[0];
+      if (jid.endsWith('@g.us')) return 'Group';
+      if (jid.endsWith('@lid')) return 'LID · ' + jid.split('@')[0];
+      return jid;
+    }
+
     async function loadChatsList() {
       const sidebar = document.getElementById('chatSidebar');
       if (!selectedDeviceId) {
@@ -1520,16 +1536,24 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       try {
         const data = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/chats');
         const chats = data.chats || [];
+        chatNamesMap = {};
+        for (const c of chats) {
+          if (c.chat_name) chatNamesMap[c.chat_jid] = c.chat_name;
+        }
         if (chats.length === 0) {
           sidebar.innerHTML = '<div style="padding:18px; color:var(--muted); font-size:13px;">此裝置暫無訊息紀錄</div>';
           return;
         }
-        sidebar.innerHTML = chats.map((c) =>
-          '<div class="chat-list-item ' + (c.chat_jid === activeChatJid ? 'active' : '') + '" onclick="openChatThread(\\'' + escapeHtml(c.chat_jid) + '\\')">' +
-            '<div class="chat-jid">' + escapeHtml(c.chat_jid) + '</div>' +
-            '<div class="chat-preview">' + escapeHtml(c.last_text || '[媒體訊息]') + '</div>' +
-          '</div>'
-        ).join('');
+        sidebar.innerHTML = chats.map((c) => {
+          const title = formatChatTitle(c.chat_jid, c.chat_name);
+          const sub = c.chat_name ? formatChatSub(c.chat_jid) + ' · ' : '';
+          return (
+            '<div class="chat-list-item ' + (c.chat_jid === activeChatJid ? 'active' : '') + '" data-jid="' + escapeHtml(c.chat_jid) + '" onclick="openChatThread(\\'' + escapeHtml(c.chat_jid) + '\\')">' +
+              '<div class="chat-jid">' + escapeHtml(title) + '</div>' +
+              '<div class="chat-preview">' + escapeHtml(sub + (c.last_text || '[媒體訊息]')) + '</div>' +
+            '</div>'
+          );
+        }).join('');
 
         if (!activeChatJid || !chats.some((c) => c.chat_jid === activeChatJid)) {
           openChatThread(chats[0].chat_jid);
@@ -1543,12 +1567,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
     async function openChatThread(chatJid) {
       activeChatJid = chatJid;
-      document.getElementById('chatThreadHeader').textContent = selectedDeviceId + ' · ' + chatJid;
+      const friendly = chatNamesMap[chatJid];
+      const headerLabel = friendly
+        ? (selectedDeviceId + ' · ' + friendly + ' (' + formatChatSub(chatJid) + ')')
+        : (selectedDeviceId + ' · ' + formatChatTitle(chatJid, null));
+      document.getElementById('chatThreadHeader').textContent = headerLabel;
       document.getElementById('quickReplyInput').disabled = false;
       document.getElementById('quickReplyBtn').disabled = false;
 
       document.querySelectorAll('.chat-list-item').forEach((el) => {
-        el.classList.toggle('active', el.querySelector('.chat-jid')?.textContent === chatJid);
+        el.classList.toggle('active', el.dataset.jid === chatJid);
       });
 
       const box = document.getElementById('chatMessagesBox');

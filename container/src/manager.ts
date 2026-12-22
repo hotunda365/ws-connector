@@ -11,6 +11,7 @@ import { extractAndUploadMedia } from './media';
 import { AccountSendQueue } from './send-queue';
 import type {
 	AccountStatus,
+	ContactSyncEntry,
 	GroupSummary,
 	PresenceInput,
 	SendMessageInput,
@@ -23,6 +24,8 @@ interface AccountSession {
 	socket: WASocket | null;
 	auth: BridgeAuthStateResult | null;
 	queue: AccountSendQueue;
+	lidToJid: Map<string, string>;
+	jidToName: Map<string, string>;
 	status: AccountStatus;
 	qr: string | null;
 	qrUpdatedAt: number | null;
@@ -135,6 +138,50 @@ export class WhatsAppManager {
 		}
 	}
 
+	private async emitContacts(accountId: string, contacts: ContactSyncEntry[]): Promise<void> {
+		if (contacts.length === 0) return;
+		try {
+			await fetch(
+				`${this.gatewayUrl.replace(/\/$/, '')}/internal/contacts/${encodeURIComponent(accountId)}`,
+				{
+					method: 'POST',
+					headers: {
+						Authorization: `Bearer ${this.internalToken}`,
+						'Content-Type': 'application/json',
+					},
+					body: JSON.stringify({ contacts }),
+				}
+			);
+		} catch (err) {
+			logger.error({ err, accountId }, 'Failed to sync contacts to gateway');
+		}
+	}
+
+	private cacheContacts(
+		session: AccountSession,
+		rawContacts: Array<{ id?: string; lid?: string; name?: string; notify?: string; verifiedName?: string }>
+	): ContactSyncEntry[] {
+		const out: ContactSyncEntry[] = [];
+		for (const c of rawContacts) {
+			const jid = c.id?.trim();
+			if (!jid) continue;
+			const lid = c.lid?.trim() || null;
+			const displayName = c.name?.trim() || c.verifiedName?.trim() || c.notify?.trim() || null;
+
+			if (lid && jid.endsWith('@s.whatsapp.net')) {
+				session.lidToJid.set(lid, jid);
+			}
+			if (displayName) {
+				session.jidToName.set(jid, displayName);
+				if (lid) session.jidToName.set(lid, displayName);
+			}
+			if (lid || displayName) {
+				out.push({ jid, lid, name: displayName });
+			}
+		}
+		return out;
+	}
+
 	async startAccount(accountId: string): Promise<void> {
 		let session = this.sessions.get(accountId);
 		if (session) {
@@ -167,6 +214,8 @@ export class WhatsAppManager {
 				socket: null,
 				auth: null,
 				queue: new AccountSendQueue(),
+				lidToJid: new Map(),
+				jidToName: new Map(),
 				status: 'connecting',
 				qr: null,
 				qrUpdatedAt: null,
@@ -295,13 +344,98 @@ export class WhatsAppManager {
 			}
 		});
 
+		sock.ev.on('messaging-history.set', async ({ contacts, chats }) => {
+			if (session.socket !== sock) return;
+			const synced = this.cacheContacts(session, contacts ?? []);
+			for (const chat of chats ?? []) {
+				if (chat.id && chat.name) {
+					session.jidToName.set(chat.id, chat.name);
+					synced.push({ jid: chat.id, name: chat.name });
+				}
+			}
+			if (synced.length > 0) {
+				await this.emitContacts(accountId, synced.slice(0, 500));
+			}
+		});
+
+		sock.ev.on('contacts.upsert', async (contacts) => {
+			if (session.socket !== sock) return;
+			const synced = this.cacheContacts(session, contacts);
+			if (synced.length > 0) await this.emitContacts(accountId, synced);
+		});
+
+		sock.ev.on('contacts.update', async (contacts) => {
+			if (session.socket !== sock) return;
+			const synced = this.cacheContacts(session, contacts);
+			if (synced.length > 0) await this.emitContacts(accountId, synced);
+		});
+
+		sock.ev.on('groups.upsert', async (groups) => {
+			if (session.socket !== sock) return;
+			const synced: ContactSyncEntry[] = [];
+			for (const g of groups) {
+				if (g.id && g.subject) {
+					session.jidToName.set(g.id, g.subject);
+					synced.push({ jid: g.id, name: g.subject });
+				}
+			}
+			if (synced.length > 0) await this.emitContacts(accountId, synced);
+		});
+
+		sock.ev.on('groups.update', async (groups) => {
+			if (session.socket !== sock) return;
+			const synced: ContactSyncEntry[] = [];
+			for (const g of groups) {
+				if (g.id && g.subject) {
+					session.jidToName.set(g.id, g.subject);
+					synced.push({ jid: g.id, name: g.subject });
+				}
+			}
+			if (synced.length > 0) await this.emitContacts(accountId, synced);
+		});
+
 		sock.ev.on('messages.upsert', async ({ messages, type }) => {
 			if (session.socket !== sock) return;
 			if (type !== 'notify') return;
 			for (const msg of messages) {
 				if (!msg.message || msg.key.fromMe) continue;
-				const chatJid = msg.key.remoteJid ?? '';
-				if (!chatJid || chatJid === 'status@broadcast') continue;
+				const rawChatJid = msg.key.remoteJid ?? '';
+				if (!rawChatJid || rawChatJid === 'status@broadcast') continue;
+
+				// Learn LID <-> Phone JID mapping if senderLid is attached
+				const keyWithLid = msg.key as { senderLid?: string; participantLid?: string };
+				if (keyWithLid.senderLid && rawChatJid.endsWith('@s.whatsapp.net')) {
+					session.lidToJid.set(keyWithLid.senderLid, rawChatJid);
+				}
+
+				const chatJid = rawChatJid.endsWith('@lid')
+					? (session.lidToJid.get(rawChatJid) ?? rawChatJid)
+					: rawChatJid;
+
+				const rawSenderJid = msg.key.participant ?? chatJid;
+				const senderJid = rawSenderJid.endsWith('@lid')
+					? (session.lidToJid.get(rawSenderJid) ?? rawSenderJid)
+					: rawSenderJid;
+
+				const isGroup = chatJid.endsWith('@g.us');
+				let chatName = session.jidToName.get(chatJid) ?? session.jidToName.get(rawChatJid) ?? null;
+
+				if (!chatName && isGroup) {
+					try {
+						const meta = await sock.groupMetadata(chatJid);
+						if (meta?.subject) {
+							chatName = meta.subject;
+							session.jidToName.set(chatJid, meta.subject);
+						}
+					} catch {
+						// Ignore metadata fetch errors
+					}
+				} else if (!isGroup && msg.pushName) {
+					if (!chatName) chatName = msg.pushName;
+					if (!session.jidToName.has(chatJid)) {
+						session.jidToName.set(chatJid, msg.pushName);
+					}
+				}
 
 				let media = null;
 				try {
@@ -327,8 +461,9 @@ export class WhatsAppManager {
 					data: {
 						id: msg.key.id ?? `${Date.now()}`,
 						chatJid,
-						senderJid: msg.key.participant ?? chatJid,
-						isGroup: chatJid.endsWith('@g.us'),
+						senderJid,
+						chatName,
+						isGroup,
 						text: extractText(msg),
 						media,
 						quotedId: extractQuotedId(msg),

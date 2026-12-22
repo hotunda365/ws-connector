@@ -17,6 +17,7 @@ import type {
 	AuthStateEntry,
 	AuthStateUpsertBatch,
 	ClientCommand,
+	ContactSyncEntry,
 	PanelUserSummary,
 	PresenceInput,
 	SendMessageInput,
@@ -58,6 +59,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private qrCache = new Map<string, QrCacheEntry>();
 	private qrStartAttempts = new Map<string, number>();
+	private d1SchemaReady = false;
 
 	constructor(ctx: ConstructorParameters<typeof Container<GatewayEnv>>[0], env: GatewayEnv) {
 		super(ctx, env);
@@ -69,6 +71,35 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		ctx.blockConcurrencyWhile(async () => {
 			initDoSchema(this.ctx.storage.sql);
 		});
+	}
+
+	private async ensureD1Schema(): Promise<void> {
+		if (this.d1SchemaReady) return;
+		try {
+			const info = await this.env.DB.prepare(`PRAGMA table_info(wa_messages)`).all<{ name: string }>();
+			if (!info.results.some((c) => c.name === 'chat_name')) {
+				await this.env.DB.prepare(`ALTER TABLE wa_messages ADD COLUMN chat_name TEXT`).run();
+			}
+			await this.env.DB.batch([
+				this.env.DB.prepare(`
+					CREATE TABLE IF NOT EXISTS wa_contacts (
+						account_id TEXT NOT NULL,
+						jid TEXT NOT NULL,
+						lid TEXT,
+						name TEXT,
+						updated_at INTEGER NOT NULL,
+						PRIMARY KEY (account_id, jid)
+					)
+				`),
+				this.env.DB.prepare(`
+					CREATE INDEX IF NOT EXISTS idx_wa_contacts_lid
+					ON wa_contacts(account_id, lid)
+				`),
+			]);
+			this.d1SchemaReady = true;
+		} catch (err) {
+			console.error(JSON.stringify({ event: 'd1_schema_upgrade_failed', error: String(err) }));
+		}
 	}
 
 	private get db(): SqlStorage {
@@ -272,6 +303,12 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 			if (path === '/internal/events' && method === 'POST') {
 				return this.handleContainerEvent(request);
+			}
+
+			const contactsMatch = path.match(/^\/internal\/contacts\/([^/]+)$/);
+			if (contactsMatch && method === 'POST') {
+				const accountId = decodeURIComponent(contactsMatch[1]);
+				return this.handleSyncContacts(accountId, request);
 			}
 
 			return Response.json({ error: 'Not Found' }, { status: 404 });
@@ -1286,9 +1323,48 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 	}
 
+	private async handleSyncContacts(accountId: string, request: Request): Promise<Response> {
+		await this.ensureD1Schema();
+		const body = (await request.json().catch(() => ({}))) as { contacts?: ContactSyncEntry[] };
+		const contacts = body.contacts ?? [];
+		if (contacts.length === 0) return Response.json({ ok: true, count: 0 });
+
+		const now = Date.now();
+		const stmts: D1PreparedStatement[] = [];
+		for (const c of contacts.slice(0, 200)) {
+			if (!c.jid) continue;
+			stmts.push(
+				this.env.DB.prepare(
+					`INSERT INTO wa_contacts (account_id, jid, lid, name, updated_at)
+					 VALUES (?, ?, ?, ?, ?)
+					 ON CONFLICT(account_id, jid) DO UPDATE SET
+					   lid = COALESCE(excluded.lid, wa_contacts.lid),
+					   name = COALESCE(NULLIF(excluded.name, ''), wa_contacts.name),
+					   updated_at = excluded.updated_at`
+				).bind(accountId, c.jid, c.lid ?? null, c.name ?? null, now)
+			);
+			// Merge historical @lid messages into the canonical phone JID if we learned the mapping
+			if (c.lid && c.jid.endsWith('@s.whatsapp.net')) {
+				stmts.push(
+					this.env.DB.prepare(
+						`UPDATE OR IGNORE wa_messages SET chat_jid = ?, chat_name = COALESCE(chat_name, ?)
+						 WHERE account_id = ? AND chat_jid = ?`
+					).bind(c.jid, c.name ?? null, accountId, c.lid)
+				);
+			}
+		}
+
+		if (stmts.length > 0) {
+			await this.env.DB.batch(stmts);
+		}
+		return Response.json({ ok: true, count: contacts.length });
+	}
+
 	private async handleListChats(accountId: string): Promise<Response> {
+		await this.ensureD1Schema();
 		const stmt = `
 			SELECT m1.chat_jid,
+			       COALESCE(NULLIF(c.name, ''), MAX(m1.chat_name)) AS chat_name,
 			       MAX(m1.is_group) AS is_group,
 			       MAX(m1.raw_timestamp) AS last_timestamp,
 			       COUNT(*) AS message_count,
@@ -1296,6 +1372,8 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			        WHERE m2.account_id = m1.account_id AND m2.chat_jid = m1.chat_jid
 			        ORDER BY m2.raw_timestamp DESC LIMIT 1) AS last_text
 			FROM wa_messages m1
+			LEFT JOIN wa_contacts c
+			  ON c.account_id = m1.account_id AND (c.jid = m1.chat_jid OR c.lid = m1.chat_jid)
 			WHERE m1.account_id = ?
 			GROUP BY m1.chat_jid
 			ORDER BY last_timestamp DESC
@@ -1415,12 +1493,13 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 
 		if (event.type === 'message.received') {
+			await this.ensureD1Schema();
 			const msg = event.data;
 			try {
 				await this.env.DB.prepare(
 					`INSERT OR IGNORE INTO wa_messages
-					 (id, account_id, wa_message_id, chat_jid, sender_jid, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
-					 VALUES (?, ?, ?, ?, ?, ?, 'in', ?, ?, ?, ?, 'received', ?, ?)`
+					 (id, account_id, wa_message_id, chat_jid, sender_jid, chat_name, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, 'in', ?, ?, ?, ?, 'received', ?, ?)`
 				)
 					.bind(
 						crypto.randomUUID(),
@@ -1428,6 +1507,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						msg.id,
 						msg.chatJid,
 						msg.senderJid,
+						msg.chatName ?? null,
 						msg.isGroup ? 1 : 0,
 						msg.text,
 						msg.media?.key ?? null,
@@ -1437,6 +1517,18 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						Date.now()
 					)
 					.run();
+
+				if (msg.chatName) {
+					await this.env.DB.prepare(
+						`INSERT INTO wa_contacts (account_id, jid, lid, name, updated_at)
+						 VALUES (?, ?, NULL, ?, ?)
+						 ON CONFLICT(account_id, jid) DO UPDATE SET
+						   name = COALESCE(NULLIF(wa_contacts.name, ''), excluded.name),
+						   updated_at = excluded.updated_at`
+					)
+						.bind(event.accountId, msg.chatJid, msg.chatName, Date.now())
+						.run();
+				}
 			} catch (err) {
 				console.error(
 					JSON.stringify({ event: 'd1_insert_failed', error: String(err) })

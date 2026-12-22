@@ -53,11 +53,18 @@ export interface ReceivedMessagePayload {
 	id: string;
 	chatJid: string;
 	senderJid: string;
+	chatName?: string | null;
 	isGroup: boolean;
 	text: string | null;
 	media: MediaAttachment | null;
 	quotedId: string | null;
 	rawTimestamp: number;
+}
+
+export interface ContactSyncEntry {
+	jid: string;
+	lid?: string | null;
+	name?: string | null;
 }
 
 export interface SendMessageInput {

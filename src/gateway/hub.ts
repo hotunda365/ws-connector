@@ -82,6 +82,9 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			if (!info.results.some((c) => c.name === 'chat_name')) {
 				await this.env.DB.prepare(`ALTER TABLE wa_messages ADD COLUMN chat_name TEXT`).run();
 			}
+			if (!info.results.some((c) => c.name === 'sent_by')) {
+				await this.env.DB.prepare(`ALTER TABLE wa_messages ADD COLUMN sent_by TEXT`).run();
+			}
 			await this.env.DB.batch([
 				this.env.DB.prepare(`
 					CREATE TABLE IF NOT EXISTS wa_contacts (
@@ -549,7 +552,10 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				return Response.json({ error: 'Forbidden' }, { status: 403 });
 			}
 			const body = (await request.json()) as SendMessageInput;
-			const result = await this.sendMessage(accountId, body);
+			const sentBy = token?.startsWith('sess_')
+				? `console:${principal.username}`
+				: `api:${principal.username}`;
+			const result = await this.sendMessage(accountId, body, sentBy);
 			return Response.json(result, { status: result.ok ? 200 : 502 });
 		}
 
@@ -989,7 +995,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 
 		if (cmd.type === 'message.send') {
-			const result = await this.sendMessage(cmd.accountId, cmd.data);
+			const result = await this.sendMessage(cmd.accountId, cmd.data, `ws:${principal.username}`);
 			const reply: ServerEvent = {
 				type: 'command.result',
 				requestId: cmd.requestId,
@@ -1321,7 +1327,8 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private async sendMessage(
 		accountId: string,
-		input: SendMessageInput
+		input: SendMessageInput,
+		sentBy = 'system'
 	): Promise<SendMessageResult> {
 		if (!input.to || (!input.text && !input.mediaUrl && !(input.reactEmoji && input.reactMessageId))) {
 			return {
@@ -1377,25 +1384,29 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 					: `${input.to.replace(/[^0-9]/g, '')}@s.whatsapp.net`;
 				const now = Date.now();
 				this.ctx.waitUntil(
-					this.env.DB.prepare(
-						`INSERT OR IGNORE INTO wa_messages
-						 (id, account_id, wa_message_id, chat_jid, sender_jid, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
-						 VALUES (?, ?, ?, ?, 'me', ?, 'out', ?, ?, ?, ?, 'sent', ?, ?)`
-					)
-						.bind(
-							crypto.randomUUID(),
-							accountId,
-							result.waMessageId ?? idempotencyKey,
-							normalizedChatJid,
-							normalizedChatJid.endsWith('@g.us') ? 1 : 0,
-							input.text ?? (input.reactEmoji ? `[Reaction ${input.reactEmoji}]` : null),
-							input.mediaUrl ?? null,
-							input.mediaMime ?? null,
-							input.replyToId ?? null,
-							now,
-							now
+					this.ensureD1Schema()
+						.then(() =>
+							this.env.DB.prepare(
+								`INSERT OR IGNORE INTO wa_messages
+								 (id, account_id, wa_message_id, chat_jid, sender_jid, is_group, direction, sent_by, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
+								 VALUES (?, ?, ?, ?, 'me', ?, 'out', ?, ?, ?, ?, ?, 'sent', ?, ?)`
+							)
+								.bind(
+									crypto.randomUUID(),
+									accountId,
+									result.waMessageId ?? idempotencyKey,
+									normalizedChatJid,
+									normalizedChatJid.endsWith('@g.us') ? 1 : 0,
+									sentBy,
+									input.text ?? (input.reactEmoji ? `[Reaction ${input.reactEmoji}]` : null),
+									input.mediaUrl ?? null,
+									input.mediaMime ?? null,
+									input.replyToId ?? null,
+									now,
+									now
+								)
+								.run()
 						)
-						.run()
 						.catch(() => undefined)
 				);
 				return { ...result, idempotencyKey };
@@ -1679,11 +1690,12 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				const direction = msg.fromMe ? 'out' : 'in';
 				const msgStatus = msg.fromMe ? 'sent' : 'received';
 				const senderJid = msg.fromMe ? 'me' : msg.senderJid;
+				const sentBy = msg.fromMe ? 'mobile' : 'client';
 
 				await this.env.DB.prepare(
 					`INSERT OR IGNORE INTO wa_messages
-					 (id, account_id, wa_message_id, chat_jid, sender_jid, chat_name, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+					 (id, account_id, wa_message_id, chat_jid, sender_jid, chat_name, is_group, direction, sent_by, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
 					.bind(
 						crypto.randomUUID(),
@@ -1694,6 +1706,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						resolvedName,
 						msg.isGroup ? 1 : 0,
 						direction,
+						sentBy,
 						msg.text,
 						msg.media?.key ?? null,
 						msg.media?.mime ?? null,

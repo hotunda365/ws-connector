@@ -60,6 +60,7 @@ export interface ReceivedMessagePayload {
 	senderJid: string;
 	chatName?: string | null;
 	isGroup: boolean;
+	fromMe: boolean;
 	text: string | null;
 	media: MediaAttachment | null;
 	quotedId: string | null;

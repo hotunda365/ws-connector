@@ -1751,12 +1751,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           '/accounts/' + encodeURIComponent(selectedDeviceId) + '/messages?chatJid=' + encodeURIComponent(chatJid) + '&limit=60'
         );
         const msgs = (data.messages || []).reverse();
-        box.innerHTML = msgs.map((m) =>
-          '<div class="bubble ' + (m.direction === 'out' ? 'out' : 'in') + '">' +
-            '<div>' + escapeHtml(m.text || (m.media_key ? '[附件: ' + m.media_key + ']' : '')) + '</div>' +
-            '<div class="bubble-time">' + escapeHtml(new Date(m.raw_timestamp).toLocaleTimeString('zh-HK', { hour12: false })) + '</div>' +
-          '</div>'
-        ).join('');
+        box.innerHTML = msgs.map((m) => {
+          const sourceTag = m.sent_by ? (escapeHtml(m.sent_by) + ' · ') : '';
+          return (
+            '<div class="bubble ' + (m.direction === 'out' ? 'out' : 'in') + '">' +
+              '<div>' + escapeHtml(m.text || (m.media_key ? '[附件: ' + m.media_key + ']' : '')) + '</div>' +
+              '<div class="bubble-time">' + sourceTag + escapeHtml(new Date(m.raw_timestamp).toLocaleTimeString('zh-HK', { hour12: false })) + '</div>' +
+            '</div>'
+          );
+        }).join('');
         box.scrollTop = box.scrollHeight;
       } catch (err) {
         box.innerHTML = '<div style="color:#ef4444;">' + escapeHtml(err.message) + '</div>';

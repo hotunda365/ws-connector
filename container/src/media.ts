@@ -1,5 +1,6 @@
 import { downloadMediaMessage, type WAMessage } from '@whiskeysockets/baileys';
 import type { MediaAttachment } from '../../src/shared/types';
+import { unwrapMessageContent } from './message-utils';
 
 function extensionFromMime(mime: string): string {
 	const map: Record<string, string> = {
@@ -20,7 +21,7 @@ export async function extractAndUploadMedia(
 	gatewayUrl: string,
 	internalToken: string
 ): Promise<MediaAttachment | null> {
-	const content = msg.message;
+	const content = unwrapMessageContent(msg.message);
 	if (!content) return null;
 
 	const mediaNode =

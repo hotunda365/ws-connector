@@ -292,16 +292,17 @@ export class WhatsAppManager {
 				session.qrUpdatedAt = null;
 				session.reconnectAttempts = 0;
 				const phoneNumber = sock.user?.id?.split(':')[0];
+				const waName = sock.user?.name?.trim() || null;
 				const ownJid = phoneNumber ? `${phoneNumber}@s.whatsapp.net` : sock.user?.id;
 				const avatarUrl = ownJid
 					? await sock.profilePictureUrl(ownJid, 'image').catch(() => null)
 					: null;
-				logger.info({ accountId, phoneNumber, hasAvatar: Boolean(avatarUrl) }, 'WhatsApp connected');
+				logger.info({ accountId, phoneNumber, waName, hasAvatar: Boolean(avatarUrl) }, 'WhatsApp connected');
 				await this.emitEvent({
 					type: 'connection.update',
 					accountId,
 					timestamp: Date.now(),
-					data: { status: 'connected', phoneNumber, avatarUrl },
+					data: { status: 'connected', phoneNumber, waName, avatarUrl },
 				});
 				void this.syncContactsAndGroups(accountId, session, sock).catch((err) => {
 					logger.warn({ err, accountId }, 'Initial contacts/groups sync failed');

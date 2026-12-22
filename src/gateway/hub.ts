@@ -380,7 +380,8 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				principal.role === 'admin'
 					? url.searchParams.get('owner')?.trim() || undefined
 					: principal.username;
-			return Response.json({ accounts: this.listAccounts(ownerFilter) });
+			const accounts = await this.enrichAccountsWithStats(this.listAccounts(ownerFilter));
+			return Response.json({ accounts });
 		}
 
 		if (path === '/accounts' && method === 'POST') {
@@ -1036,9 +1037,9 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private listAccounts(ownerId?: string): AccountRecord[] {
 		const query = ownerId
-			? `SELECT id, owner_id, label, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
+			? `SELECT id, owner_id, label, wa_name, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
 			   FROM wa_accounts WHERE owner_id = ? ORDER BY created_at ASC`
-			: `SELECT id, owner_id, label, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
+			: `SELECT id, owner_id, label, wa_name, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
 			   FROM wa_accounts ORDER BY created_at ASC`;
 
 		const rows = (
@@ -1047,6 +1048,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						id: string;
 						owner_id: string;
 						label: string | null;
+						wa_name: string | null;
 						phone_number: string | null;
 						avatar_url: string | null;
 						status: AccountStatus;
@@ -1059,6 +1061,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						id: string;
 						owner_id: string;
 						label: string | null;
+						wa_name: string | null;
 						phone_number: string | null;
 						avatar_url: string | null;
 						status: AccountStatus;
@@ -1073,6 +1076,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			id: r.id,
 			owner_id: r.owner_id,
 			label: r.label,
+			wa_name: r.wa_name,
 			phone_number: r.phone_number,
 			avatar_url: r.avatar_url,
 			status: r.status,
@@ -1081,6 +1085,52 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			last_connected_at: r.last_connected_at,
 			created_at: r.created_at,
 		}));
+	}
+
+	private async enrichAccountsWithStats(accounts: AccountRecord[]): Promise<AccountRecord[]> {
+		if (accounts.length === 0) return accounts;
+		await this.ensureD1Schema();
+		try {
+			const [msgStats, contactStats] = await this.env.DB.batch([
+				this.env.DB.prepare(
+					`SELECT account_id, COUNT(*) AS messages_count, COUNT(DISTINCT chat_jid) AS chats_count
+					 FROM wa_messages GROUP BY account_id`
+				),
+				this.env.DB.prepare(
+					`SELECT account_id, COUNT(*) AS contacts_count
+					 FROM wa_contacts GROUP BY account_id`
+				),
+			]);
+
+			const msgMap = new Map<string, { messages: number; chats: number }>();
+			for (const r of (msgStats.results ?? []) as Array<{
+				account_id: string;
+				messages_count: number;
+				chats_count: number;
+			}>) {
+				msgMap.set(r.account_id, {
+					messages: Number(r.messages_count ?? 0),
+					chats: Number(r.chats_count ?? 0),
+				});
+			}
+
+			const contactMap = new Map<string, number>();
+			for (const r of (contactStats.results ?? []) as Array<{
+				account_id: string;
+				contacts_count: number;
+			}>) {
+				contactMap.set(r.account_id, Number(r.contacts_count ?? 0));
+			}
+
+			return accounts.map((a) => ({
+				...a,
+				messages_count: msgMap.get(a.id)?.messages ?? 0,
+				chats_count: msgMap.get(a.id)?.chats ?? 0,
+				contacts_count: contactMap.get(a.id) ?? 0,
+			}));
+		} catch {
+			return accounts;
+		}
 	}
 
 	private async handleHealth(principal: AuthPrincipal, url: URL): Promise<Response> {
@@ -1099,6 +1149,8 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				? url.searchParams.get('owner')?.trim() || undefined
 				: principal.username;
 
+		const accounts = await this.enrichAccountsWithStats(this.listAccounts(ownerFilter));
+
 		return Response.json({
 			ok: true,
 			user: {
@@ -1109,7 +1161,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			},
 			containerState: state,
 			containerHealth,
-			accounts: this.listAccounts(ownerFilter),
+			accounts,
 			connectedWsClients: this.ctx.getWebSockets().length,
 		});
 	}
@@ -1547,11 +1599,13 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				`UPDATE wa_accounts
 				 SET status = ?,
 				     phone_number = COALESCE(?, phone_number),
+				     wa_name = COALESCE(?, wa_name),
 				     avatar_url = COALESCE(?, avatar_url),
 				     last_connected_at = CASE WHEN ? = 'connected' THEN ? ELSE last_connected_at END
 				 WHERE id = ?`,
 				status,
 				event.data.phoneNumber ?? null,
+				event.data.waName ?? null,
 				event.data.avatarUrl ?? null,
 				status,
 				Date.now(),

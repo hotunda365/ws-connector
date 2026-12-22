@@ -25,6 +25,7 @@ export function initDoSchema(sql: SqlStorage): void {
 			id TEXT PRIMARY KEY,
 			owner_id TEXT NOT NULL DEFAULT 'admin',
 			label TEXT,
+			wa_name TEXT,
 			phone_number TEXT,
 			avatar_url TEXT,
 			status TEXT NOT NULL DEFAULT 'disconnected',
@@ -75,6 +76,9 @@ export function initDoSchema(sql: SqlStorage): void {
 	}
 	if (!cols.some((c) => c.name === 'avatar_url')) {
 		sql.exec(`ALTER TABLE wa_accounts ADD COLUMN avatar_url TEXT`);
+	}
+	if (!cols.some((c) => c.name === 'wa_name')) {
+		sql.exec(`ALTER TABLE wa_accounts ADD COLUMN wa_name TEXT`);
 	}
 	sql.exec(`CREATE INDEX IF NOT EXISTS idx_wa_accounts_owner ON wa_accounts(owner_id)`);
 }

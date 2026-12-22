@@ -297,12 +297,34 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       overflow: visible;
       display: flex;
       flex-direction: column;
+      justify-content: space-between;
       position: relative;
+      height: 100%;
     }
     .gowa-card.selected-card {
-      border-color: rgba(31, 122, 150, 0.45);
+      border-color: rgba(31, 122, 150, 0.55);
+      box-shadow: 0 0 0 1px rgba(31, 122, 150, 0.25), var(--shadow);
     }
-    .gowa-card-body { padding: 18px 20px 14px; }
+    .gowa-card-body { padding: 18px 20px 14px; flex: 1; display: flex; flex-direction: column; justify-content: space-between; }
+    .device-stats {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      margin-top: 14px;
+      padding: 10px;
+      border-radius: 12px;
+      background: var(--card-sub-bg);
+      border: 1px solid var(--border);
+    }
+    .stat-cell {
+      text-align: center;
+      cursor: pointer;
+      padding: 2px 4px;
+      border-radius: 8px;
+    }
+    .stat-cell:hover { background: rgba(148, 163, 184, 0.12); }
+    .stat-val { font-size: 15px; font-weight: 750; color: var(--text); }
+    .stat-lbl { font-size: 11px; color: var(--muted); margin-top: 1px; }
     .gowa-card-top {
       display: flex;
       align-items: flex-start;
@@ -1266,30 +1288,60 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
       grid.innerHTML = devices.map((d) => {
         const isSelected = d.id === selectedDeviceId;
-        const title = d.label || d.id;
-        const subtitle = d.phone_number ? ('+' + d.phone_number) : 'not paired yet';
+        const title = d.label || d.wa_name || d.id;
+        const waProfileSub = (d.wa_name && d.wa_name !== title) ? (' (' + d.wa_name + ')') : '';
+        const subtitle = d.phone_number ? ('+' + d.phone_number + waProfileSub) : 'not paired yet';
 
+        const initials = title.slice(0, 2).toUpperCase();
         const avatarHtml = d.avatar_url
-          ? '<img src="' + escapeHtml(d.avatar_url) + '" alt="" onerror="this.remove()" />'
-          : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+          ? '<img src="' + escapeHtml(d.avatar_url) + '" alt="" onerror="this.parentElement.textContent=\\'' + escapeHtml(initials) + '\\'" />'
+          : '<span style="font-weight:750;font-size:14px;color:var(--primary);">' + escapeHtml(initials) + '</span>';
+
+        const chatsCnt = d.chats_count ?? 0;
+        const msgsCnt = d.messages_count ?? 0;
+        const contactsCnt = d.contacts_count ?? 0;
+        const whBadge = d.webhook_url
+          ? '<span class="badge ok" title="' + escapeHtml(d.webhook_url) + '">Webhook: On</span>'
+          : '<span class="badge neutral">Webhook: Off</span>';
+        const lastOnlineText = d.last_connected_at
+          ? ('Last online ' + escapeHtml(formatDate(d.last_connected_at)))
+          : ('Created ' + escapeHtml(formatDate(d.created_at)));
 
         return (
           '<div class="gowa-card ' + (isSelected ? 'selected-card' : '') + '">' +
             '<div class="gowa-card-body">' +
-              '<div class="gowa-card-top">' +
-                '<div style="display:flex; gap:12px; align-items:center;">' +
-                  '<div class="avatar-circle">' + avatarHtml + '</div>' +
-                  '<div>' +
-                    '<div class="device-name">' + escapeHtml(title) + '</div>' +
-                    '<div class="device-phone">' + escapeHtml(subtitle) + '</div>' +
+              '<div>' +
+                '<div class="gowa-card-top">' +
+                  '<div style="display:flex; gap:12px; align-items:center; min-width:0;">' +
+                    '<div class="avatar-circle">' + avatarHtml + '</div>' +
+                    '<div style="min-width:0;">' +
+                      '<div class="device-name" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="' + escapeHtml(title) + '">' + escapeHtml(title) + '</div>' +
+                      '<div class="device-phone" style="white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">' + escapeHtml(subtitle) + '</div>' +
+                    '</div>' +
+                  '</div>' +
+                  statusBadgeHtml(d.status) +
+                '</div>' +
+                '<div class="device-stats">' +
+                  '<div class="stat-cell" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'chats\\')" title="查看對話">' +
+                    '<div class="stat-val">' + chatsCnt + '</div>' +
+                    '<div class="stat-lbl">Chats</div>' +
+                  '</div>' +
+                  '<div class="stat-cell" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'chats\\')" title="查看訊息">' +
+                    '<div class="stat-val">' + msgsCnt + '</div>' +
+                    '<div class="stat-lbl">Messages</div>' +
+                  '</div>' +
+                  '<div class="stat-cell" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'contacts\\')" title="查看聯絡人">' +
+                    '<div class="stat-val">' + contactsCnt + '</div>' +
+                    '<div class="stat-lbl">Contacts</div>' +
                   '</div>' +
                 '</div>' +
-                statusBadgeHtml(d.status) +
               '</div>' +
               '<div class="device-meta">' +
-                '<div>ID: ' + escapeHtml(d.id) + (isAdmin ? (' · Owner: ' + escapeHtml(d.owner_id || 'admin')) : '') + '</div>' +
-                '<div>Created ' + escapeHtml(formatDate(d.created_at)) + '</div>' +
-                (d.webhook_url ? '<div>Webhook: ' + escapeHtml(d.webhook_url) + '</div>' : '') +
+                '<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; flex-wrap:wrap;">' +
+                  '<span>ID: <code class="code-inline">' + escapeHtml(d.id) + '</code>' + (isAdmin ? (' · ' + escapeHtml(d.owner_id || 'admin')) : '') + '</span>' +
+                  whBadge +
+                '</div>' +
+                '<div style="margin-top:6px;">' + lastOnlineText + '</div>' +
               '</div>' +
             '</div>' +
             '<div class="gowa-card-footer">' +
@@ -1297,13 +1349,14 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
                 ? '<span class="btn-pill-muted">Selected</span>'
                 : '<button class="btn-outline" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\')">Select</button>') +
               '<div style="display:flex; align-items:center; gap:6px;">' +
-                (d.status !== 'connected'
-                  ? '<button class="btn-outline" onclick="openPairModal(\\'' + escapeHtml(d.id) + '\\')">⌗ Pair</button>'
-                  : '') +
+                (d.status === 'connected'
+                  ? '<button class="btn-outline" onclick="syncDeviceQuick(\\'' + escapeHtml(d.id) + '\\')" title="同步大頭貼及聯絡人">↻ Sync</button>'
+                  : '<button class="btn-outline" onclick="openPairModal(\\'' + escapeHtml(d.id) + '\\')">⌗ Pair</button>') +
                 '<div class="menu-wrap" onclick="event.stopPropagation()">' +
                   '<button class="icon-btn" style="width:30px; height:30px; border-radius:8px;" onclick="toggleCardMenu(\\'' + escapeHtml(d.id) + '\\')">⋮</button>' +
                   '<div id="menu-' + escapeHtml(d.id) + '" class="dropdown-menu hidden">' +
                     '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'messaging\\')">發送測試訊息</button>' +
+                    '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'contacts\\')">查看聯絡人</button>' +
                     '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'groups\\')">查看 WhatsApp 群組</button>' +
                     '<button class="dropdown-item" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\'); goPage(\\'webhooks\\')">設定 Webhook</button>' +
                     '<button class="dropdown-item" onclick="reconnectDevice(\\'' + escapeHtml(d.id) + '\\')">重新連線 (Reconnect)</button>' +
@@ -1315,6 +1368,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
           '</div>'
         );
       }).join('');
+    }
+
+    async function syncDeviceQuick(id) {
+      try {
+        await apiFetch('/accounts/' + encodeURIComponent(id) + '/contacts/sync', { method: 'POST' });
+        await refreshAll();
+      } catch (err) {
+        alert('同步失敗：' + err.message);
+      }
     }
 
     function toggleCardMenu(id) {

@@ -28,6 +28,7 @@ export interface AccountRecord {
 	id: string;
 	owner_id: string;
 	label: string | null;
+	wa_name: string | null;
 	phone_number: string | null;
 	avatar_url: string | null;
 	status: AccountStatus;
@@ -35,6 +36,9 @@ export interface AccountRecord {
 	has_webhook_secret: boolean;
 	last_connected_at: number | null;
 	created_at: number;
+	messages_count?: number;
+	chats_count?: number;
+	contacts_count?: number;
 }
 
 export interface GroupSummary {
@@ -103,6 +107,7 @@ export type ServerEvent =
 				status: AccountStatus;
 				qr?: string;
 				phoneNumber?: string;
+				waName?: string | null;
 				avatarUrl?: string | null;
 				reason?: string;
 			};

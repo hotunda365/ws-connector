@@ -404,16 +404,31 @@ export class WhatsAppManager {
 
 		sock.ev.on('messages.upsert', async ({ messages, type }) => {
 			if (session.socket !== sock) return;
-			if (type !== 'notify') return;
+			if (type !== 'notify' && type !== 'append') return;
 			for (const msg of messages) {
-				if (!msg.message || msg.key.fromMe) continue;
+				if (!msg.message) continue;
+				const fromMe = !!msg.key.fromMe;
 				const rawChatJid = msg.key.remoteJid ?? '';
 				if (!rawChatJid || rawChatJid === 'status@broadcast') continue;
 
-				// Learn LID <-> Phone JID mapping if senderLid is attached
-				const keyWithLid = msg.key as { senderLid?: string; participantLid?: string };
-				if (keyWithLid.senderLid && rawChatJid.endsWith('@s.whatsapp.net')) {
-					session.lidToJid.set(keyWithLid.senderLid, rawChatJid);
+				const ts =
+					typeof msg.messageTimestamp === 'number'
+						? msg.messageTimestamp * 1000
+						: Number(msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000;
+
+				if (type === 'append' && Date.now() - ts > 15 * 60 * 1000) continue;
+
+				// Learn LID <-> Phone JID mapping (supports Baileys v6 senderLid & v7 remoteJidAlt)
+				const keyExtra = msg.key as {
+					senderLid?: string;
+					participantLid?: string;
+					remoteJidAlt?: string;
+				};
+				if (keyExtra.senderLid && rawChatJid.endsWith('@s.whatsapp.net')) {
+					session.lidToJid.set(keyExtra.senderLid, rawChatJid);
+				}
+				if (keyExtra.remoteJidAlt && rawChatJid.endsWith('@lid') && keyExtra.remoteJidAlt.endsWith('@s.whatsapp.net')) {
+					session.lidToJid.set(rawChatJid, keyExtra.remoteJidAlt);
 				}
 
 				const chatJid = rawChatJid.endsWith('@lid')
@@ -438,7 +453,7 @@ export class WhatsAppManager {
 					} catch {
 						// Ignore metadata fetch errors
 					}
-				} else if (!isGroup && msg.pushName) {
+				} else if (!isGroup && msg.pushName && !fromMe) {
 					if (!chatName) chatName = msg.pushName;
 					if (!session.jidToName.has(chatJid)) {
 						session.jidToName.set(chatJid, msg.pushName);
@@ -457,11 +472,6 @@ export class WhatsAppManager {
 					logger.error({ err, accountId, msgId: msg.key.id }, 'Media offload failed');
 				}
 
-				const ts =
-					typeof msg.messageTimestamp === 'number'
-						? msg.messageTimestamp * 1000
-						: Number(msg.messageTimestamp ?? Math.floor(Date.now() / 1000)) * 1000;
-
 				await this.emitEvent({
 					type: 'message.received',
 					accountId,
@@ -472,6 +482,7 @@ export class WhatsAppManager {
 						senderJid,
 						chatName,
 						isGroup,
+						fromMe,
 						text: extractText(msg),
 						media,
 						quotedId: extractQuotedId(msg),

@@ -1621,29 +1621,50 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			await this.ensureD1Schema();
 			const msg = event.data;
 			try {
+				// Resolve @lid -> canonical @s.whatsapp.net JID from D1 wa_contacts if known
+				let resolvedChatJid = msg.chatJid;
+				let resolvedName = msg.chatName ?? null;
+				if (resolvedChatJid.endsWith('@lid')) {
+					const mapped = await this.env.DB.prepare(
+						`SELECT jid, name FROM wa_contacts WHERE account_id = ? AND lid = ? LIMIT 1`
+					)
+						.bind(event.accountId, resolvedChatJid)
+						.first<{ jid: string; name: string | null }>();
+					if (mapped?.jid) {
+						resolvedChatJid = mapped.jid;
+						if (!resolvedName && mapped.name) resolvedName = mapped.name;
+					}
+				}
+
+				const direction = msg.fromMe ? 'out' : 'in';
+				const msgStatus = msg.fromMe ? 'sent' : 'received';
+				const senderJid = msg.fromMe ? 'me' : msg.senderJid;
+
 				await this.env.DB.prepare(
 					`INSERT OR IGNORE INTO wa_messages
 					 (id, account_id, wa_message_id, chat_jid, sender_jid, chat_name, is_group, direction, text, media_key, media_mime, quoted_id, status, raw_timestamp, created_at)
-					 VALUES (?, ?, ?, ?, ?, ?, ?, 'in', ?, ?, ?, ?, 'received', ?, ?)`
+					 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 				)
 					.bind(
 						crypto.randomUUID(),
 						event.accountId,
 						msg.id,
-						msg.chatJid,
-						msg.senderJid,
-						msg.chatName ?? null,
+						resolvedChatJid,
+						senderJid,
+						resolvedName,
 						msg.isGroup ? 1 : 0,
+						direction,
 						msg.text,
 						msg.media?.key ?? null,
 						msg.media?.mime ?? null,
 						msg.quotedId,
+						msgStatus,
 						msg.rawTimestamp,
 						Date.now()
 					)
 					.run();
 
-				if (msg.chatName) {
+				if (resolvedName) {
 					await this.env.DB.prepare(
 						`INSERT INTO wa_contacts (account_id, jid, lid, name, updated_at)
 						 VALUES (?, ?, NULL, ?, ?)
@@ -1651,7 +1672,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						   name = COALESCE(NULLIF(wa_contacts.name, ''), excluded.name),
 						   updated_at = excluded.updated_at`
 					)
-						.bind(event.accountId, msg.chatJid, msg.chatName, Date.now())
+						.bind(event.accountId, resolvedChatJid, resolvedName, Date.now())
 						.run();
 				}
 			} catch (err) {
@@ -1676,7 +1697,9 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		}
 
 		this.broadcastEvent(event);
-		this.enqueueWebhookIfConfigured(event);
+		if (!(event.type === 'message.received' && event.data.fromMe)) {
+			this.enqueueWebhookIfConfigured(event);
+		}
 		return Response.json({ ok: true });
 	}
 

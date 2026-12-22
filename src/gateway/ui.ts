@@ -1513,7 +1513,12 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     // --- Chats Inbox Page ---
 
     function formatChatTitle(jid, name) {
-      if (name) return name;
+      if (name) {
+        if (jid && jid.endsWith('@s.whatsapp.net')) {
+          return name + ' (+' + jid.split('@')[0] + ')';
+        }
+        return name;
+      }
       if (!jid) return '';
       if (jid.endsWith('@s.whatsapp.net')) return '+' + jid.split('@')[0];
       return jid;

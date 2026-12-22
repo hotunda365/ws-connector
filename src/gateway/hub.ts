@@ -29,6 +29,7 @@ export interface GatewayEnv extends Env {
 	API_TOKEN?: string;
 	INTERNAL_TOKEN?: string;
 	ADMIN_PASSWORD?: string;
+	CF_VERSION_METADATA?: { id: string; tag: string; timestamp: string };
 }
 
 interface QrCacheEntry {
@@ -1161,6 +1162,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			},
 			containerState: state,
 			containerHealth,
+			version: this.env.CF_VERSION_METADATA ?? null,
 			accounts,
 			connectedWsClients: this.ctx.getWebSockets().length,
 		});

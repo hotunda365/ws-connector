@@ -1075,6 +1075,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     let qrPollTimer = null;
     let ws = null;
     let lastContainerState = 'unknown';
+    let lastVersion = null;
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -1285,6 +1286,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         const health = await apiFetch('/health' + q);
 
         lastContainerState = health.containerState?.status || 'unknown';
+        lastVersion = health.version || null;
         devices = health.accounts || [];
 
         if (currentUser?.role !== 'admin' && currentUser?.maxWaAccounts) {
@@ -2078,10 +2080,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     // --- Settings Page ---
 
     function renderSettingsPage() {
+      const v = lastVersion;
+      const vText = v
+        ? (escapeHtml(v.id) + (v.tag ? ' · ' + escapeHtml(v.tag) : '') + (v.timestamp ? ' · ' + escapeHtml(v.timestamp) : ''))
+        : '—';
       document.getElementById('settingsStatusText').innerHTML =
         '<div><strong>登入身分：</strong> ' + escapeHtml(currentUser?.username) + ' (' + escapeHtml(currentUser?.role) + ')</div>' +
         '<div><strong>Cloudflare Container 狀態：</strong> ' + escapeHtml(lastContainerState) + '</div>' +
-        '<div><strong>已註冊 WhatsApp 裝置數：</strong> ' + devices.length + '</div>';
+        '<div><strong>已註冊 WhatsApp 裝置數：</strong> ' + devices.length + '</div>' +
+        '<div><strong>版本 (Version)：</strong> <code class="code-inline">' + vText + '</code></div>';
     }
 
     // --- Live WebSocket ---

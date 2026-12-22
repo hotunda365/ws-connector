@@ -292,12 +292,19 @@ export class WhatsAppManager {
 				session.qrUpdatedAt = null;
 				session.reconnectAttempts = 0;
 				const phoneNumber = sock.user?.id?.split(':')[0];
-				logger.info({ accountId, phoneNumber }, 'WhatsApp connected');
+				const ownJid = phoneNumber ? `${phoneNumber}@s.whatsapp.net` : sock.user?.id;
+				const avatarUrl = ownJid
+					? await sock.profilePictureUrl(ownJid, 'image').catch(() => null)
+					: null;
+				logger.info({ accountId, phoneNumber, hasAvatar: Boolean(avatarUrl) }, 'WhatsApp connected');
 				await this.emitEvent({
 					type: 'connection.update',
 					accountId,
 					timestamp: Date.now(),
-					data: { status: 'connected', phoneNumber },
+					data: { status: 'connected', phoneNumber, avatarUrl },
+				});
+				void this.syncContactsAndGroups(accountId, session, sock).catch((err) => {
+					logger.warn({ err, accountId }, 'Initial contacts/groups sync failed');
 				});
 			}
 
@@ -583,6 +590,87 @@ export class WhatsAppManager {
 		const formatted =
 			rawCode.length === 8 ? `${rawCode.slice(0, 4)}-${rawCode.slice(4)}` : rawCode;
 		return { ok: true, code: formatted };
+	}
+
+	private async syncContactsAndGroups(
+		accountId: string,
+		session: AccountSession,
+		sock: WASocket
+	): Promise<number> {
+		const entries = new Map<string, ContactSyncEntry>();
+
+		// 1. Sync all participating groups
+		try {
+			const groups = await sock.groupFetchAllParticipating();
+			for (const g of Object.values(groups)) {
+				if (g.id) {
+					if (g.subject) session.jidToName.set(g.id, g.subject);
+					entries.set(g.id, { jid: g.id, name: g.subject ?? null });
+				}
+			}
+		} catch (err) {
+			logger.warn({ err, accountId }, 'Failed to fetch groups during sync');
+		}
+
+		// 2. Include cached contacts
+		for (const [jid, name] of session.jidToName.entries()) {
+			if (!entries.has(jid)) {
+				entries.set(jid, { jid, name });
+			}
+		}
+		for (const [lid, jid] of session.lidToJid.entries()) {
+			const existing = entries.get(jid) ?? { jid, name: session.jidToName.get(jid) ?? null };
+			existing.lid = lid;
+			entries.set(jid, existing);
+		}
+
+		// 3. Fetch profile pictures for up to 25 contacts/groups with gentle pacing
+		let avatarFetched = 0;
+		for (const entry of entries.values()) {
+			if (avatarFetched >= 25) break;
+			if (!entry.jid || entry.jid.endsWith('@lid')) continue;
+			try {
+				const pic = await sock.profilePictureUrl(entry.jid, 'image');
+				if (pic) entry.avatarUrl = pic;
+			} catch {
+				// Privacy setting or no avatar
+			}
+			avatarFetched += 1;
+			await new Promise((r) => setTimeout(r, 120));
+		}
+
+		const list = Array.from(entries.values());
+		if (list.length > 0) {
+			await this.emitContacts(accountId, list);
+		}
+		return list.length;
+	}
+
+	async syncContacts(
+		accountId: string
+	): Promise<{ ok: boolean; synced?: number; avatarUrl?: string | null; error?: string }> {
+		const session = this.sessions.get(accountId);
+		if (!session?.socket || session.status !== 'connected') {
+			return { ok: false, error: `Account "${accountId}" 尚未連線` };
+		}
+		const sock = session.socket;
+		const phoneNumber = sock.user?.id?.split(':')[0];
+		const ownJid = phoneNumber ? `${phoneNumber}@s.whatsapp.net` : sock.user?.id;
+		const avatarUrl = ownJid
+			? await sock.profilePictureUrl(ownJid, 'image').catch(() => null)
+			: null;
+
+		if (avatarUrl) {
+			await this.emitEvent({
+				type: 'connection.update',
+				accountId,
+				timestamp: Date.now(),
+				data: { status: 'connected', phoneNumber, avatarUrl },
+			});
+		}
+
+		const synced = await this.syncContactsAndGroups(accountId, session, sock);
+		return { ok: true, synced, avatarUrl };
 	}
 
 	async listGroups(

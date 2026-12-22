@@ -320,6 +320,13 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       justify-content: center;
       color: var(--muted);
       flex-shrink: 0;
+      overflow: hidden;
+    }
+    .avatar-circle img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      border-radius: 50%;
     }
     .device-name { font-weight: 700; font-size: 15px; margin-bottom: 2px; }
     .device-phone { font-size: 12.5px; color: var(--muted); }
@@ -658,6 +665,10 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
         <div class="nav-group">
           <div class="nav-group-label">Directory</div>
+          <button class="nav-item" data-page="contacts" onclick="goPage('contacts')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+            <span>Contacts</span>
+          </button>
           <button class="nav-item" data-page="groups" onclick="goPage('groups')">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
             <span>Groups</span>
@@ -776,6 +787,26 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
               <input id="quickReplyInput" type="text" placeholder="輸入回覆訊息..." disabled />
               <button id="quickReplyBtn" type="submit" class="btn" disabled>發送</button>
             </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- PAGE 4B: CONTACTS -->
+      <section id="page-contacts" class="hidden">
+        <div class="page-header">
+          <div class="page-title">
+            <h1>Contacts</h1>
+            <p>自動同步已連線 WhatsApp 裝置嘅聯絡人清單、大頭貼與 LID 映射</p>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+            <input id="contactSearchInput" type="text" placeholder="搜尋名稱或電話..." style="width:210px;" oninput="loadContactsPage()" />
+            <button id="syncContactsBtn" class="btn" onclick="syncContactsNow()">↻ 同步聯絡人 & 大頭貼</button>
+          </div>
+        </div>
+        <div class="panel-card">
+          <div id="contactsSyncToast" class="toast" style="margin:0 0 12px;"></div>
+          <div id="contactsContainer" class="table-list">
+            <div style="color:var(--muted); font-size:13.5px;">載入中...</div>
           </div>
         </div>
       </section>
@@ -1140,7 +1171,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
     function goPage(page) {
       activePage = page;
-      for (const p of ['devices', 'messaging', 'chats', 'groups', 'accounts', 'webhooks', 'settings']) {
+      for (const p of ['devices', 'messaging', 'chats', 'contacts', 'groups', 'accounts', 'webhooks', 'settings']) {
         document.getElementById('page-' + p).classList.toggle('hidden', p !== page);
       }
       document.querySelectorAll('.nav-item').forEach((btn) => {
@@ -1148,6 +1179,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       });
 
       if (page === 'chats') loadChatsList();
+      if (page === 'contacts') loadContactsPage();
       if (page === 'groups') loadGroupsPage();
       if (page === 'accounts' && currentUser?.role === 'admin') loadUsers();
       if (page === 'webhooks') syncWebhooksPage();
@@ -1160,6 +1192,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       updateTopDeviceIndicator();
       renderDevicesGrid();
       if (activePage === 'chats') loadChatsList();
+      if (activePage === 'contacts') loadContactsPage();
       if (activePage === 'groups') loadGroupsPage();
       if (activePage === 'webhooks') syncWebhooksPage();
     }
@@ -1236,14 +1269,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         const title = d.label || d.id;
         const subtitle = d.phone_number ? ('+' + d.phone_number) : 'not paired yet';
 
+        const avatarHtml = d.avatar_url
+          ? '<img src="' + escapeHtml(d.avatar_url) + '" alt="" onerror="this.remove()" />'
+          : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+
         return (
           '<div class="gowa-card ' + (isSelected ? 'selected-card' : '') + '">' +
             '<div class="gowa-card-body">' +
               '<div class="gowa-card-top">' +
                 '<div style="display:flex; gap:12px; align-items:center;">' +
-                  '<div class="avatar-circle">' +
-                    '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>' +
-                  '</div>' +
+                  '<div class="avatar-circle">' + avatarHtml + '</div>' +
                   '<div>' +
                     '<div class="device-name">' + escapeHtml(title) + '</div>' +
                     '<div class="device-phone">' + escapeHtml(subtitle) + '</div>' +
@@ -1552,10 +1587,16 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         sidebar.innerHTML = chats.map((c) => {
           const title = formatChatTitle(c.chat_jid, c.chat_name);
           const sub = c.chat_name ? formatChatSub(c.chat_jid) + ' · ' : '';
+          const avatarThumb = c.avatar_url
+            ? '<img src="' + escapeHtml(c.avatar_url) + '" style="width:32px;height:32px;border-radius:50%;object-fit:cover;flex-shrink:0;" onerror="this.remove()" />'
+            : '';
           return (
-            '<div class="chat-list-item ' + (c.chat_jid === activeChatJid ? 'active' : '') + '" data-jid="' + escapeHtml(c.chat_jid) + '" onclick="openChatThread(\\'' + escapeHtml(c.chat_jid) + '\\')">' +
-              '<div class="chat-jid">' + escapeHtml(title) + '</div>' +
-              '<div class="chat-preview">' + escapeHtml(sub + (c.last_text || '[媒體訊息]')) + '</div>' +
+            '<div class="chat-list-item ' + (c.chat_jid === activeChatJid ? 'active' : '') + '" data-jid="' + escapeHtml(c.chat_jid) + '" onclick="openChatThread(\\'' + escapeHtml(c.chat_jid) + '\\')" style="display:flex;align-items:center;gap:10px;">' +
+              avatarThumb +
+              '<div style="min-width:0;flex:1;">' +
+                '<div class="chat-jid">' + escapeHtml(title) + '</div>' +
+                '<div class="chat-preview">' + escapeHtml(sub + (c.last_text || '[媒體訊息]')) + '</div>' +
+              '</div>' +
             '</div>'
           );
         }).join('');
@@ -1618,6 +1659,70 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
         await openChatThread(activeChatJid);
       } catch (err) {
         alert('發送失敗：' + err.message);
+      }
+    }
+
+    // --- Contacts Page ---
+
+    async function loadContactsPage() {
+      const box = document.getElementById('contactsContainer');
+      if (!selectedDeviceId) {
+        box.innerHTML = '<div style="color:var(--muted);">請先選取裝置</div>';
+        return;
+      }
+      const q = document.getElementById('contactSearchInput').value.trim();
+      const qs = q ? ('?q=' + encodeURIComponent(q)) : '';
+      try {
+        const data = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/contacts' + qs);
+        const contacts = data.contacts || [];
+        if (contacts.length === 0) {
+          box.innerHTML = '<div style="color:var(--muted);">暫無聯絡人資料，可點擊右上方「同步聯絡人 & 大頭貼」立即從 WhatsApp 同步。</div>';
+          return;
+        }
+        box.innerHTML = contacts.map((c) => {
+          const avatarHtml = c.avatar_url
+            ? '<img src="' + escapeHtml(c.avatar_url) + '" alt="" onerror="this.remove()" />'
+            : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>';
+          const title = formatChatTitle(c.jid, c.name);
+          const lidTag = c.lid ? ' <span class="badge neutral">LID: ' + escapeHtml(c.lid.split('@')[0]) + '</span>' : '';
+          return (
+            '<div class="table-row">' +
+              '<div style="display:flex;align-items:center;gap:12px;">' +
+                '<div class="avatar-circle" style="width:38px;height:38px;">' + avatarHtml + '</div>' +
+                '<div>' +
+                  '<div style="font-weight:700; font-size:14.5px;">' + escapeHtml(title) + lidTag + '</div>' +
+                  '<div style="margin-top:4px;"><code class="code-inline">' + escapeHtml(c.jid) + '</code></div>' +
+                '</div>' +
+              '</div>' +
+              '<div style="display:flex; gap:8px;">' +
+                '<button class="btn-outline" onclick="copyText(\\'' + escapeHtml(c.jid) + '\\')">複製 JID</button>' +
+                '<button class="btn-outline" onclick="jumpSendToGroup(\\'' + escapeHtml(c.jid) + '\\')">發訊息</button>' +
+              '</div>' +
+            '</div>'
+          );
+        }).join('');
+      } catch (err) {
+        box.innerHTML = '<div style="color:#ef4444;">讀取失敗：' + escapeHtml(err.message) + '</div>';
+      }
+    }
+
+    async function syncContactsNow() {
+      if (!selectedDeviceId) return;
+      const btn = document.getElementById('syncContactsBtn');
+      const toast = document.getElementById('contactsSyncToast');
+      btn.disabled = true;
+      toast.textContent = '正在向 WhatsApp 同步聯絡人、群組與大頭貼...';
+      try {
+        const res = await apiFetch('/accounts/' + encodeURIComponent(selectedDeviceId) + '/contacts/sync', {
+          method: 'POST',
+        });
+        toast.textContent = '✅ 同步完成（共 ' + (res.synced ?? 0) + ' 筆聯絡人／群組）';
+        await refreshAll();
+        await loadContactsPage();
+      } catch (err) {
+        toast.textContent = '❌ 同步失敗：' + err.message;
+      } finally {
+        btn.disabled = false;
       }
     }
 

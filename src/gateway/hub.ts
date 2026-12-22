@@ -87,6 +87,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						jid TEXT NOT NULL,
 						lid TEXT,
 						name TEXT,
+						avatar_url TEXT,
 						updated_at INTEGER NOT NULL,
 						PRIMARY KEY (account_id, jid)
 					)
@@ -96,6 +97,10 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 					ON wa_contacts(account_id, lid)
 				`),
 			]);
+			const contactCols = await this.env.DB.prepare(`PRAGMA table_info(wa_contacts)`).all<{ name: string }>();
+			if (!contactCols.results.some((c) => c.name === 'avatar_url')) {
+				await this.env.DB.prepare(`ALTER TABLE wa_contacts ADD COLUMN avatar_url TEXT`).run();
+			}
 			this.d1SchemaReady = true;
 		} catch (err) {
 			console.error(JSON.stringify({ event: 'd1_schema_upgrade_failed', error: String(err) }));
@@ -474,6 +479,32 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			this.renewActivityTimeout();
 			const res = await this.containerFetch(
 				`http://container/internal/accounts/${encodeURIComponent(accountId)}/groups`
+			);
+			return new Response(await res.text(), {
+				status: res.status,
+				headers: { 'Content-Type': 'application/json' },
+			});
+		}
+
+		const contactsListMatch = path.match(/^\/accounts\/([^/]+)\/contacts$/);
+		if (contactsListMatch && method === 'GET') {
+			const accountId = decodeURIComponent(contactsListMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			return this.handleListContacts(accountId, url);
+		}
+
+		const contactsSyncMatch = path.match(/^\/accounts\/([^/]+)\/contacts\/sync$/);
+		if (contactsSyncMatch && method === 'POST') {
+			const accountId = decodeURIComponent(contactsSyncMatch[1]);
+			if (!this.canAccessAccount(principal, accountId)) {
+				return Response.json({ error: 'Forbidden' }, { status: 403 });
+			}
+			this.renewActivityTimeout();
+			const res = await this.containerFetch(
+				`http://container/internal/accounts/${encodeURIComponent(accountId)}/sync-contacts`,
+				{ method: 'POST' }
 			);
 			return new Response(await res.text(), {
 				status: res.status,
@@ -1005,9 +1036,9 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 
 	private listAccounts(ownerId?: string): AccountRecord[] {
 		const query = ownerId
-			? `SELECT id, owner_id, label, phone_number, status, webhook_url, webhook_secret, last_connected_at, created_at
+			? `SELECT id, owner_id, label, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
 			   FROM wa_accounts WHERE owner_id = ? ORDER BY created_at ASC`
-			: `SELECT id, owner_id, label, phone_number, status, webhook_url, webhook_secret, last_connected_at, created_at
+			: `SELECT id, owner_id, label, phone_number, avatar_url, status, webhook_url, webhook_secret, last_connected_at, created_at
 			   FROM wa_accounts ORDER BY created_at ASC`;
 
 		const rows = (
@@ -1017,6 +1048,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						owner_id: string;
 						label: string | null;
 						phone_number: string | null;
+						avatar_url: string | null;
 						status: AccountStatus;
 						webhook_url: string | null;
 						webhook_secret: string | null;
@@ -1028,6 +1060,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 						owner_id: string;
 						label: string | null;
 						phone_number: string | null;
+						avatar_url: string | null;
 						status: AccountStatus;
 						webhook_url: string | null;
 						webhook_secret: string | null;
@@ -1041,6 +1074,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			owner_id: r.owner_id,
 			label: r.label,
 			phone_number: r.phone_number,
+			avatar_url: r.avatar_url,
 			status: r.status,
 			webhook_url: r.webhook_url,
 			has_webhook_secret: Boolean(r.webhook_secret),
@@ -1335,13 +1369,14 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			if (!c.jid) continue;
 			stmts.push(
 				this.env.DB.prepare(
-					`INSERT INTO wa_contacts (account_id, jid, lid, name, updated_at)
-					 VALUES (?, ?, ?, ?, ?)
+					`INSERT INTO wa_contacts (account_id, jid, lid, name, avatar_url, updated_at)
+					 VALUES (?, ?, ?, ?, ?, ?)
 					 ON CONFLICT(account_id, jid) DO UPDATE SET
 					   lid = COALESCE(excluded.lid, wa_contacts.lid),
 					   name = COALESCE(NULLIF(excluded.name, ''), wa_contacts.name),
+					   avatar_url = COALESCE(NULLIF(excluded.avatar_url, ''), wa_contacts.avatar_url),
 					   updated_at = excluded.updated_at`
-				).bind(accountId, c.jid, c.lid ?? null, c.name ?? null, now)
+				).bind(accountId, c.jid, c.lid ?? null, c.name ?? null, c.avatarUrl ?? null, now)
 			);
 			// Merge historical @lid messages into the canonical phone JID if we learned the mapping
 			if (c.lid && c.jid.endsWith('@s.whatsapp.net')) {
@@ -1360,11 +1395,41 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		return Response.json({ ok: true, count: contacts.length });
 	}
 
+	private async handleListContacts(accountId: string, url: URL): Promise<Response> {
+		await this.ensureD1Schema();
+		const q = url.searchParams.get('q')?.trim();
+		const limit = Math.min(Math.max(Number(url.searchParams.get('limit') ?? 200), 1), 500);
+		if (q) {
+			const like = `%${q}%`;
+			const { results } = await this.env.DB.prepare(
+				`SELECT jid, lid, name, avatar_url, updated_at
+				 FROM wa_contacts
+				 WHERE account_id = ? AND (name LIKE ? OR jid LIKE ? OR lid LIKE ?)
+				 ORDER BY COALESCE(NULLIF(name, ''), jid) ASC
+				 LIMIT ?`
+			)
+				.bind(accountId, like, like, like, limit)
+				.all();
+			return Response.json({ accountId, contacts: results });
+		}
+		const { results } = await this.env.DB.prepare(
+			`SELECT jid, lid, name, avatar_url, updated_at
+			 FROM wa_contacts
+			 WHERE account_id = ?
+			 ORDER BY COALESCE(NULLIF(name, ''), jid) ASC
+			 LIMIT ?`
+		)
+			.bind(accountId, limit)
+			.all();
+		return Response.json({ accountId, contacts: results });
+	}
+
 	private async handleListChats(accountId: string): Promise<Response> {
 		await this.ensureD1Schema();
 		const stmt = `
 			SELECT m1.chat_jid,
 			       COALESCE(NULLIF(c.name, ''), MAX(m1.chat_name)) AS chat_name,
+			       c.avatar_url AS avatar_url,
 			       MAX(m1.is_group) AS is_group,
 			       MAX(m1.raw_timestamp) AS last_timestamp,
 			       COUNT(*) AS message_count,
@@ -1482,10 +1547,12 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 				`UPDATE wa_accounts
 				 SET status = ?,
 				     phone_number = COALESCE(?, phone_number),
+				     avatar_url = COALESCE(?, avatar_url),
 				     last_connected_at = CASE WHEN ? = 'connected' THEN ? ELSE last_connected_at END
 				 WHERE id = ?`,
 				status,
 				event.data.phoneNumber ?? null,
+				event.data.avatarUrl ?? null,
 				status,
 				Date.now(),
 				event.accountId

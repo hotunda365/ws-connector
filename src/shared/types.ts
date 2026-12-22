@@ -29,6 +29,7 @@ export interface AccountRecord {
 	owner_id: string;
 	label: string | null;
 	phone_number: string | null;
+	avatar_url: string | null;
 	status: AccountStatus;
 	webhook_url: string | null;
 	has_webhook_secret: boolean;
@@ -65,6 +66,7 @@ export interface ContactSyncEntry {
 	jid: string;
 	lid?: string | null;
 	name?: string | null;
+	avatarUrl?: string | null;
 }
 
 export interface SendMessageInput {
@@ -101,6 +103,7 @@ export type ServerEvent =
 				status: AccountStatus;
 				qr?: string;
 				phoneNumber?: string;
+				avatarUrl?: string | null;
 				reason?: string;
 			};
 	  }

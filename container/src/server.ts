@@ -98,6 +98,13 @@ const server = http.createServer(async (req, res) => {
 			return sendJson(res, result.ok ? 200 : 503, result);
 		}
 
+		const syncContactsMatch = path.match(/^\/internal\/accounts\/([^/]+)\/sync-contacts$/);
+		if (syncContactsMatch && method === 'POST') {
+			const accountId = decodeURIComponent(syncContactsMatch[1]);
+			const result = await manager.syncContacts(accountId);
+			return sendJson(res, result.ok ? 200 : 503, result);
+		}
+
 		return sendJson(res, 404, { error: 'Not Found' });
 	} catch (err) {
 		return sendJson(res, 500, {

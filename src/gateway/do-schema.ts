@@ -26,6 +26,7 @@ export function initDoSchema(sql: SqlStorage): void {
 			owner_id TEXT NOT NULL DEFAULT 'admin',
 			label TEXT,
 			phone_number TEXT,
+			avatar_url TEXT,
 			status TEXT NOT NULL DEFAULT 'disconnected',
 			webhook_url TEXT,
 			webhook_secret TEXT,
@@ -71,6 +72,9 @@ export function initDoSchema(sql: SqlStorage): void {
 	}
 	if (!cols.some((c) => c.name === 'webhook_secret')) {
 		sql.exec(`ALTER TABLE wa_accounts ADD COLUMN webhook_secret TEXT`);
+	}
+	if (!cols.some((c) => c.name === 'avatar_url')) {
+		sql.exec(`ALTER TABLE wa_accounts ADD COLUMN avatar_url TEXT`);
 	}
 	sql.exec(`CREATE INDEX IF NOT EXISTS idx_wa_accounts_owner ON wa_accounts(owner_id)`);
 }

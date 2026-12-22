@@ -1196,7 +1196,28 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 		this.renewActivityTimeout();
 		try {
 			const res = await this.containerFetch('http://container/internal/ping');
-			const body = res.ok ? await res.json() : null;
+			const body = res.ok
+				? ((await res.json()) as { ok?: boolean; accounts?: Record<string, AccountStatus> })
+				: null;
+
+			// Self-heal any non-logged_out accounts missing or stuck disconnected in the container
+			if (body?.ok && body.accounts) {
+				const activeRows = this.db
+					.exec<{ id: string }>(
+						`SELECT id FROM wa_accounts WHERE status != 'logged_out'`
+					)
+					.toArray();
+				for (const row of activeRows) {
+					const live = body.accounts[row.id];
+					if (!live || live === 'disconnected') {
+						await this.containerFetch(
+							`http://container/internal/accounts/${encodeURIComponent(row.id)}/start`,
+							{ method: 'POST' }
+						).catch(() => undefined);
+					}
+				}
+			}
+
 			return Response.json({ active: true, pingOk: res.ok, container: body });
 		} catch (err) {
 			return Response.json(

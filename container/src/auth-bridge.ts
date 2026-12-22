@@ -12,6 +12,7 @@ export interface BridgeAuthStateResult {
 	state: AuthenticationState;
 	saveCreds: () => Promise<void>;
 	clearState: () => Promise<void>;
+	flush: () => Promise<void>;
 }
 
 /**
@@ -47,17 +48,36 @@ export async function useBridgeAuthState(
 		}
 	}
 
-	async function syncBatch(batch: AuthStateUpsertBatch): Promise<void> {
-		if (batch.upserts.length === 0 && batch.deletes.length === 0) return;
-		const resp = await fetch(baseUrl, {
-			method: 'POST',
-			headers,
-			body: JSON.stringify(batch),
-		});
-		if (!resp.ok) {
-			const text = await resp.text();
-			throw new Error(`Failed to sync auth state (${resp.status}): ${text}`);
+	let writeQueue: Promise<void> = Promise.resolve();
+
+	async function postBatchWithRetry(batch: AuthStateUpsertBatch): Promise<void> {
+		let lastErr: unknown;
+		for (let attempt = 0; attempt < 3; attempt++) {
+			try {
+				const resp = await fetch(baseUrl, {
+					method: 'POST',
+					headers,
+					body: JSON.stringify(batch),
+				});
+				if (resp.ok) return;
+				const text = await resp.text();
+				lastErr = new Error(`Failed to sync auth state (${resp.status}): ${text}`);
+				if (resp.status >= 400 && resp.status < 500 && resp.status !== 429) {
+					throw lastErr;
+				}
+			} catch (err) {
+				lastErr = err;
+			}
+			await new Promise((r) => setTimeout(r, 250 * 2 ** attempt));
 		}
+		throw lastErr;
+	}
+
+	function syncBatch(batch: AuthStateUpsertBatch): Promise<void> {
+		if (batch.upserts.length === 0 && batch.deletes.length === 0) return Promise.resolve();
+		const run = writeQueue.then(() => postBatchWithRetry(batch));
+		writeQueue = run.catch(() => undefined);
+		return run;
 	}
 
 	return {
@@ -117,7 +137,11 @@ export async function useBridgeAuthState(
 		},
 		clearState: async () => {
 			cache.clear();
+			await writeQueue;
 			await fetch(baseUrl, { method: 'DELETE', headers });
+		},
+		flush: async () => {
+			await writeQueue;
 		},
 	};
 }

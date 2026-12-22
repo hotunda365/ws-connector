@@ -747,4 +747,34 @@ export class WhatsAppManager {
 		await session.auth?.clearState();
 		this.sessions.delete(accountId);
 	}
+
+	async shutdownAll(): Promise<void> {
+		logger.info({ count: this.sessions.size }, 'Gracefully shutting down all WhatsApp sessions');
+		const tasks: Promise<void>[] = [];
+		for (const session of this.sessions.values()) {
+			session.stopped = true;
+			if (session.reconnectTimer) {
+				clearTimeout(session.reconnectTimer);
+				session.reconnectTimer = null;
+			}
+			tasks.push(
+				(async () => {
+					try {
+						if (session.auth) {
+							await session.auth.saveCreds();
+							await session.auth.flush();
+						}
+					} catch (err) {
+						logger.warn({ err, accountId: session.accountId }, 'Flush creds on shutdown failed');
+					}
+					try {
+						session.socket?.end(undefined);
+					} catch {
+						// ignore
+					}
+				})()
+			);
+		}
+		await Promise.allSettled(tasks);
+	}
 }

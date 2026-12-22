@@ -117,3 +117,18 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, '0.0.0.0', () => {
 	console.log(JSON.stringify({ event: 'container_server_started', port: PORT }));
 });
+
+let shuttingDown = false;
+async function handleShutdown(signal: string): Promise<void> {
+	if (shuttingDown) return;
+	shuttingDown = true;
+	console.log(JSON.stringify({ event: 'container_shutdown_start', signal }));
+	await manager.shutdownAll();
+	server.close(() => {
+		process.exit(0);
+	});
+	setTimeout(() => process.exit(0), 4000).unref();
+}
+
+process.on('SIGTERM', () => void handleShutdown('SIGTERM'));
+process.on('SIGINT', () => void handleShutdown('SIGINT'));

@@ -10,6 +10,7 @@ import {
 } from './crypto-auth';
 import { renderSVG } from 'uqr';
 import { initDoSchema } from './do-schema';
+import { APP_VERSION } from '../version';
 import type {
 	AccountRecord,
 	AccountStatus,
@@ -1163,6 +1164,7 @@ export class WhatsAppHub extends Container<GatewayEnv> {
 			containerState: state,
 			containerHealth,
 			version: this.env.CF_VERSION_METADATA ?? null,
+			appVersion: APP_VERSION,
 			accounts,
 			connectedWsClients: this.ctx.getWebSockets().length,
 		});

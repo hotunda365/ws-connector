@@ -1076,6 +1076,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
     let ws = null;
     let lastContainerState = 'unknown';
     let lastVersion = null;
+    let lastAppVersion = null;
 
     function escapeHtml(str) {
       return String(str ?? '')
@@ -1287,6 +1288,7 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
         lastContainerState = health.containerState?.status || 'unknown';
         lastVersion = health.version || null;
+        lastAppVersion = health.appVersion || null;
         devices = health.accounts || [];
 
         if (currentUser?.role !== 'admin' && currentUser?.maxWaAccounts) {
@@ -2081,14 +2083,15 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
 
     function renderSettingsPage() {
       const v = lastVersion;
-      const vText = v
-        ? (escapeHtml(v.id) + (v.tag ? ' · ' + escapeHtml(v.tag) : '') + (v.timestamp ? ' · ' + escapeHtml(v.timestamp) : ''))
-        : '—';
+      const appVer = lastAppVersion ? ('v' + escapeHtml(lastAppVersion)) : '—';
+      const commit = v?.tag ? escapeHtml(v.tag) : '—';
+      const deployed = v?.timestamp ? escapeHtml(formatDate(v.timestamp)) : '—';
       document.getElementById('settingsStatusText').innerHTML =
         '<div><strong>登入身分：</strong> ' + escapeHtml(currentUser?.username) + ' (' + escapeHtml(currentUser?.role) + ')</div>' +
         '<div><strong>Cloudflare Container 狀態：</strong> ' + escapeHtml(lastContainerState) + '</div>' +
         '<div><strong>已註冊 WhatsApp 裝置數：</strong> ' + devices.length + '</div>' +
-        '<div><strong>版本 (Version)：</strong> <code class="code-inline">' + vText + '</code></div>';
+        '<div><strong>版本 (Version)：</strong> <code class="code-inline">' + appVer + '</code> · commit <code class="code-inline">' + commit + '</code></div>' +
+        '<div style="font-size:12px; opacity:.75;"><strong>Worker version ID：</strong> ' + (v?.id ? escapeHtml(v.id) : '—') + ' · 部署 ' + deployed + '</div>';
     }
 
     // --- Live WebSocket ---

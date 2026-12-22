@@ -269,6 +269,34 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
       font-size: 12.5px;
       font-weight: 600;
     }
+    .btn-selected {
+      background: var(--primary);
+      border: 1px solid var(--primary);
+      color: #ffffff;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12.5px;
+      font-weight: 650;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .btn-select {
+      cursor: pointer;
+      background: rgba(14, 165, 233, 0.12);
+      border: 1px solid rgba(14, 165, 233, 0.45);
+      color: var(--primary);
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 12.5px;
+      font-weight: 650;
+      transition: 0.15s ease;
+    }
+    .btn-select:hover {
+      background: var(--primary);
+      border-color: var(--primary);
+      color: #ffffff;
+    }
     .btn-danger {
       background: var(--badge-err-bg);
       color: var(--badge-err-text);
@@ -1375,8 +1403,8 @@ export const DASHBOARD_HTML = `<!DOCTYPE html>
             '</div>' +
             '<div class="gowa-card-footer">' +
               (isSelected
-                ? '<span class="btn-pill-muted">Selected</span>'
-                : '<button class="btn-outline" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\')">Select</button>') +
+                ? '<span class="btn-selected">✓ Selected</span>'
+                : '<button class="btn-select" onclick="selectDevice(\\'' + escapeHtml(d.id) + '\\')">Select</button>') +
               '<div style="display:flex; align-items:center; gap:6px;">' +
                 (d.status === 'connected'
                   ? '<button class="btn-outline" onclick="syncDeviceQuick(\\'' + escapeHtml(d.id) + '\\')" title="同步大頭貼及聯絡人">↻ Sync</button>'
